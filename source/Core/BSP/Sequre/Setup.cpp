@@ -184,7 +184,11 @@ void Setup_HAL() {
     GPIO_InitTypeDef GPIO_InitStruct;
     GPIO_InitStruct.Pin   = MOVEMENT_Pin;
     GPIO_InitStruct.Mode  = GPIO_MODE_INPUT;
+#ifdef MODEL_S20
+    GPIO_InitStruct.Pull  = GPIO_NOPULL; // Match the S20 PA3 input configuration.
+#else
     GPIO_InitStruct.Pull  = GPIO_PULLDOWN;
+#endif
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(MOVEMENT_GPIO_Port, &GPIO_InitStruct);
   }

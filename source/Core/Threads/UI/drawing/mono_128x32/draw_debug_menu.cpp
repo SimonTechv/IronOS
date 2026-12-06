@@ -71,7 +71,7 @@ void ui_draw_debug_menu(const uint8_t item_number) {
     OLED::printNumber(xTaskGetTickCount() / TICKS_100MS, 8, FontStyle::SMALL);
     break;
   case 9: // Movement Timestamp
-    OLED::printNumber(lastMovementTime / TICKS_100MS, 8, FontStyle::SMALL);
+    OLED::printNumber(lastMovementTime / TICKS_100MS, 6, FontStyle::SMALL);
     break;
   case 10:                                                              // Tip Resistance in Ω
     OLED::printNumber(getTipResistanceX10() / 10, 6, FontStyle::SMALL); // large to pad over so that we cover ID left overs

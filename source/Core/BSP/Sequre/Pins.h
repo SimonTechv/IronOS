@@ -38,11 +38,11 @@
 #ifdef MODEL_S20
 #define BUZZER_Pin GPIO_PIN_12
 #define BUZZER_GPIO_Port GPIOB
-#else
+#endif
+
 // Pin gets pulled high on movement
 #define MOVEMENT_Pin       GPIO_PIN_3
 #define MOVEMENT_GPIO_Port GPIOA
-#endif
 
 #endif
 

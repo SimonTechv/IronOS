@@ -545,9 +545,15 @@ firmware-%: $(HEXFILE_DIR)/$(model)_%.hex $(HEXFILE_DIR)/$(model)_%.bin $(HEXFIL
 %.dfu: %.bin Makefile
 	$(HOST_PYTHON) dfuse-pack.py -b $(DEVICE_DFU_ADDRESS)@0:$< -D $(DEVICE_DFU_VID_PID) $@
 
+SINGLE_TRANSLATION = Translation
+ifeq ($(model), S20)
+# Fit the sleep and motion menus within the stock application region.
+SINGLE_TRANSLATION = Translation_brieflz_font
+endif
+
 $(HEXFILE_DIR)/$(model)_%.elf: \
 		$(OUT_OBJS_S) $(OUT_OBJS) $(OUT_OBJS_CPP)    \
-		$(OUTPUT_DIR)/Core/Gen/Translation.%.o       \
+		$(OUTPUT_DIR)/Core/Gen/$(SINGLE_TRANSLATION).%.o \
 		$(OUTPUT_DIR)/Core/LangSupport/lang_single.o \
 		$(OUTPUT_DIR)/Core/Gen/settings_gen.$(model).o \
 		Makefile $(LDSCRIPT)
@@ -555,7 +561,7 @@ $(HEXFILE_DIR)/$(model)_%.elf: \
 	@echo Linking $@
 	@$(CPP) $(CXXFLAGS) $(OUT_OBJS_S) $(OUT_OBJS) $(OUT_OBJS_CPP) \
         $(OUTPUT_DIR)/Core/Gen/settings_gen.$(model).o \
-		$(OUTPUT_DIR)/Core/Gen/Translation.$*.o      \
+        $(OUTPUT_DIR)/Core/Gen/$(SINGLE_TRANSLATION).$*.o \
 		$(OUTPUT_DIR)/Core/LangSupport/lang_single.o \
 		$(LIBS) $(LINKER_FLAGS) -o$@ -Wl,-Map=$@.map
 
@@ -662,8 +668,8 @@ Core/Gen/Translation_brieflz_font.%.cpp: $(OUTPUT_DIR)/Core/Gen/translation.file
 	@test -d $(@D) || mkdir -p $(@D)
 	@echo Generating BriefLZ compressed translation font for $*
 	@$(HOST_PYTHON) ../Translations/make_translation.py        \
-		--macros $(PWD)/Core/Gen/macros.txt                \
-		-o $(PWD)/Core/Gen/Translation_brieflz_font.$*.cpp \
+		--macros "$(CURDIR)/Core/Gen/macros.txt"          \
+		-o "$(CURDIR)/Core/Gen/Translation_brieflz_font.$*.cpp" \
 		--input-pickled $(OUTPUT_DIR)/Core/Gen/translation.files/$*.pickle \
 		--compress-font \
 		$*

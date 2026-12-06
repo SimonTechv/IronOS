@@ -147,11 +147,10 @@
 // Leave time for the one-shot to turn off and the tip amplifier to settle.
 #define S20_MAX_PULSE_MS   (S20_HEAT_PERIOD_MS - 5)
 #define SETTINGS_FLASH_CAPACITY_CHECK
-#define NO_SLEEP_MODE
 #define NO_PROFILE_MODE
 #define NO_BOOT_LOGO
 #define TIP_ADC_PID_OWNED
-#define NO_ACCEL
+#define GPIO_VIBRATION
 #define VOLTAGE_DIV        460 // Default divider scaler
 #define OP_AMP_GAIN_STAGE 594 // Effective gain matches the measured C115 slope with the S60 uV curve.
 // Preserve the legacy 200 uV settings default while calibrating it to the measured cold ADC count.
