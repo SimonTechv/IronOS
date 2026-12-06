@@ -22,6 +22,7 @@ class ConfigParser:
         "TS101": "Miniware",
         "Pinecil": "Pinecil",
         "Pinecilv2": "Pinecilv2",
+        "S20": "Sequre",
         "S60": "Sequre",
         "S60P": "Sequre",
         "MHP30": "MHP30",

@@ -71,7 +71,10 @@ static const uint16_t NTCHandleLookup[] = {
 };
 
 int16_t getHandleTemperature(uint8_t sample) {
-#ifdef TMP36_ADC1_CHANNEL
+#ifdef SEQURE_UI_ONLY
+  const int16_t temp = readS20HandleTemperatureX10();
+  return temp == INT16_MIN ? 0 : temp;
+#elif defined(TMP36_ADC1_CHANNEL)
   int32_t result = getADCHandleTemp(sample);
   // S60 uses 10k NTC resistor
   // For now not doing interpolation
@@ -87,6 +90,15 @@ int16_t getHandleTemperature(uint8_t sample) {
 }
 
 uint16_t getInputVoltageX10(uint16_t divisor, uint8_t sample) {
+#ifdef SEQURE_UI_ONLY
+  // Stock V1.09.2 uses PA4 with a 0.11765 divider and a 3.3 V ADC reference.
+  const uint16_t adc = readS20RawADC(4);
+  if (adc > 4095) {
+    return 0;
+  }
+  const uint32_t scale = divisor ? divisor : VOLTAGE_DIV;
+  return (adc * (685u * VOLTAGE_DIV) + 5000u * scale) / (10000u * scale);
+#else
   // ADC maximum is 32767 == 3.3V at input == 28.05V at VIN
   // Therefore we can divide down from there
   // Multiplying ADC max by 4 for additional calibration options,
@@ -95,6 +107,7 @@ uint16_t getInputVoltageX10(uint16_t divisor, uint8_t sample) {
   res *= 4;
   res /= divisor;
   return res;
+#endif
 }
 
 static void switchToFastPWM(void) {
@@ -290,11 +303,15 @@ uint16_t getTipChopDutyX256() {
 
 void setTipPWM(const uint8_t pulse, const bool shouldUseFastModePWM) {
   (void)shouldUseFastModePWM;
+#ifdef SEQURE_UI_ONLY
+  (void)pulse;
+#else
   PWMSafetyTimer = 20; // This is decremented in the handler for PWM so that the tip pwm is
                        // disabled if the PID task is not scheduled often enough.
   pendingPWM = pulse;
 #ifdef TIP_CURRENT_LIMIT_CHOP
   getTipChopDutyX256(); // Re-evaluate the supply current cap every PID cycle (voltage / PDO / user limit can change)
+#endif
 #endif
 }
 // These are called by the HAL after the corresponding events from the system
@@ -472,7 +489,9 @@ void setStatusLED(const enum StatusLED state) {}
 #endif /* STATUS_LED_COUNT */
 
 void BSPInit(void) {
+#ifndef SEQURE_UI_ONLY
   switchToFastPWM();
+#endif
 #ifdef STATUS_LED_COUNT
   initStatusLEDs();
 #endif
@@ -483,10 +502,14 @@ void reboot() { NVIC_SystemReset(); }
 void delay_ms(uint16_t count) { HAL_Delay(count); }
 
 bool isTipDisconnected() {
+#ifdef MODEL_S20
+  return readS20RawADC(0) >= 4000;
+#else
 
   uint16_t tipDisconnectedThres = TipThermoModel::getTipMaxInC() - 5;
   uint32_t tipTemp              = TipThermoModel::getTipInC();
   return tipTemp > tipDisconnectedThres;
+#endif
 }
 
 uint8_t preStartChecks() {
@@ -585,7 +608,11 @@ void setBuzzer(bool on) {
 #endif
 }
 
-void showBootLogo(void) { BootLogo::handleShowingLogo((uint8_t *)FLASH_LOGOADDR); }
+void showBootLogo(void) {
+#ifndef SEQURE_UI_ONLY
+  BootLogo::handleShowingLogo((uint8_t *)FLASH_LOGOADDR);
+#endif
+}
 
 #ifdef CUSTOM_MAX_TEMP_C
 TemperatureType_t getCustomTipMaxInC() { return MAX_TEMP_C; }

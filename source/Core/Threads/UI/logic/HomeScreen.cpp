@@ -36,11 +36,16 @@ OperatingMode handleHomeButtons(const ButtonState buttons, guiContext *cxt) {
 #endif
     break;
   case BUTTON_F_SHORT:
+#ifdef SEQURE_UI_ONLY
+    cxt->transitionMode = TransitionAnimation::None;
+    return OperatingMode::Soldering;
+#else
     if (!isTipDisconnected()) {
       bool detailedView   = getSettingValue(SettingsOptions::DetailedIDLE) && getSettingValue(SettingsOptions::DetailedSoldering);
       cxt->transitionMode = detailedView ? TransitionAnimation::None : TransitionAnimation::Left;
       return OperatingMode::Soldering;
     }
+#endif
     break;
   case BUTTON_B_SHORT:
     cxt->transitionMode = TransitionAnimation::Right;

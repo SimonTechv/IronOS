@@ -1,4 +1,5 @@
 #include "HUB238.hpp"
+#include "OLED.hpp"
 #include "OperatingModes.h"
 #include "ui_drawing.hpp"
 #if POW_PD_EXT == 1
@@ -14,7 +15,25 @@ OperatingMode showPDDebug(const ButtonState buttons, guiContext *cxt) {
   if (*screen == 0) {
     // Print the PD Debug state
     uint16_t temp = hub238_debug_state();
+#ifdef SEQURE_UI_ONLY
+    OLED::setCursor(0, 0);
+    OLED::print(SmallSymbolPDDebug, FontStyle::SMALL);
+    OLED::setCursor(0, 16);
+    OLED::print(SmallSymbolState, FontStyle::SMALL);
+    OLED::print(SmallSymbolSpace, FontStyle::SMALL);
+    if (temp == 0xFFFF) {
+      OLED::print(SmallSymbolMinus, FontStyle::SMALL);
+      OLED::print(SmallSymbolMinus, FontStyle::SMALL);
+    } else {
+      const uint8_t response = (temp >> 3) & 7;
+      OLED::printNumber(response, 1, FontStyle::SMALL);
+      OLED::print(SmallSymbolSpace, FontStyle::SMALL);
+      OLED::printNumber(response == 1 ? hub238_source_voltage() : 0, 2, FontStyle::SMALL, true);
+      OLED::print(SmallSymbolVolts, FontStyle::SMALL);
+    }
+#else
     ui_draw_usb_pd_debug_state(0, temp);
+#endif
   } else {
 
     // Print out the Proposed power options one by one

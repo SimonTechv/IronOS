@@ -89,6 +89,11 @@ uint16_t hub238_getVoltagePDOCurrent(uint8_t voltage) {
   return 0;
 }
 uint8_t findBestPDO() {
+#ifdef MODEL_S20
+  const uint16_t power5V = 5 * hub238_getVoltagePDOCurrent(5);
+  const uint16_t power9V = 9 * hub238_getVoltagePDOCurrent(9);
+  return power9V > power5V ? 0b0010 : 0b0001;
+#else
   uint8_t  temp              = 0;
   uint16_t ilim              = 0;
   uint16_t minimumx10current = 0;
@@ -135,6 +140,7 @@ uint8_t findBestPDO() {
 
   powerSupplyWattageLimit = 10;
   return 0b0001; // 5V PDO
+#endif
 }
 volatile uint8_t haveSelected = 0xFF;
 
@@ -185,6 +191,19 @@ bool hub238_has_negotiated() {
   }
   return false;
 }
+
+#ifdef MODEL_S20
+bool hub238_readS20Power(uint8_t &voltage, uint16_t &currentX100) {
+  uint8_t status = 0;
+  if (!I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS0, &status, 1)) {
+    return false;
+  }
+  const uint8_t code = status >> 4;
+  voltage = code == 0 ? 0 : code == 1 ? 5 : code == 2 ? 9 : UINT8_MAX;
+  currentX100 = pdo_slot_to_currentx100(status);
+  return true;
+}
+#endif
 
 // Return selected source voltage in V
 uint16_t hub238_source_voltage() {

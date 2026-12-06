@@ -10,7 +10,20 @@
 #include "stm32f1xx_hal.h"
 #include "string.h"
 
+#ifdef MODEL_S20
+static bool s20HasSettingsPage(void) {
+  // The stock S20 settings live at 0x0800FC00. Use the IronOS page at 127 KiB
+  // only when the MCU reports that it implements that page.
+  return *(const volatile uint16_t *)FLASH_SIZE_DATA_REGISTER == 128;
+}
+#endif
+
 void flash_save_buffer(const uint8_t *buffer, const uint16_t length) {
+#ifdef MODEL_S20
+  if (!s20HasSettingsPage()) {
+    return;
+  }
+#endif
   FLASH_EraseInitTypeDef pEraseInit;
   pEraseInit.TypeErase    = FLASH_TYPEERASE_PAGES;
   pEraseInit.Banks        = FLASH_BANK_1;
@@ -22,7 +35,10 @@ void flash_save_buffer(const uint8_t *buffer, const uint16_t length) {
   HAL_FLASH_Unlock();
   HAL_Delay(1);
   resetWatchdog();
-  HAL_FLASHEx_Erase(&pEraseInit, &failingAddress);
+  if (HAL_FLASHEx_Erase(&pEraseInit, &failingAddress) != HAL_OK) {
+    HAL_FLASH_Lock();
+    return;
+  }
   //^ Erase the page of flash (1024 bytes on this stm32)
   // erased the chunk
   // now we program it
@@ -35,4 +51,12 @@ void flash_save_buffer(const uint8_t *buffer, const uint16_t length) {
   HAL_FLASH_Lock();
 }
 
-void flash_read_buffer(uint8_t *buffer, const uint16_t length) { memcpy(buffer, (uint8_t *)SETTINGS_START_PAGE, length); }
+void flash_read_buffer(uint8_t *buffer, const uint16_t length) {
+#ifdef MODEL_S20
+  if (!s20HasSettingsPage()) {
+    memset(buffer, 0xFF, length);
+    return;
+  }
+#endif
+  memcpy(buffer, (uint8_t *)SETTINGS_START_PAGE, length);
+}

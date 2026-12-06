@@ -1,5 +1,16 @@
 #include "ui_drawing.hpp"
 #ifdef OLED_128x32
+
+static bool showCoolingTipTemperature(TemperatureType_t tipTemp, bool tipDisconnected) {
+  static bool visible = false;
+  if (tipDisconnected || tipTemp < 45) {
+    visible = false;
+  } else if (tipTemp > 55) {
+    visible = true;
+  }
+  return visible;
+}
+
 #ifdef OLED_128x32_DENSE_UI // dense layout + compact font, only on models with the flash for it (see Sequre configuration.h)
 
 extern uint8_t buttonAF[sizeof(buttonA)];
@@ -39,22 +50,13 @@ void ui_draw_homescreen_simplified(TemperatureType_t tipTemp) {
   const int16_t buttonAX               = leftHanded ? 71 : 0;
   const int16_t buttonBX               = leftHanded ? 21 : 50;
   const int16_t sourceX                = leftHanded ? 0 : 104;
-  bool          tempOnDisplay          = false;
-  bool          tipDisconnectedDisplay = false;
 
   OLED::drawArea(buttonAX, 0, 56, 32, leftHanded ? buttonAF : buttonA);
   OLED::drawArea(buttonBX, 0, 56, 32, leftHanded ? buttonBF : buttonB);
   drawPowerSourceSmall(sourceX);
 
-  if (tipTemp > 55) {
-    tempOnDisplay = true;
-  } else if (tipTemp < 45) {
-    tempOnDisplay = false;
-  }
-  if (isTipDisconnected()) {
-    tempOnDisplay          = false;
-    tipDisconnectedDisplay = true;
-  }
+  const bool tipDisconnectedDisplay = isTipDisconnected();
+  const bool tempOnDisplay = showCoolingTipTemperature(tipTemp, tipDisconnectedDisplay);
   if (tempOnDisplay || tipDisconnectedDisplay) {
     // Draw the temp (or the missing tip symbol) over the start soldering button.
     // Clear the whole A pictogram (left handed: it is drawn 3 px further right inside its bitmap)
@@ -77,8 +79,6 @@ extern uint8_t buttonBF[sizeof(buttonB)];
 extern uint8_t disconnectedTipF[sizeof(disconnectedTip)];
 
 void ui_draw_homescreen_simplified(TemperatureType_t tipTemp) {
-  bool tempOnDisplay          = false;
-  bool tipDisconnectedDisplay = false;
   if (OLED::getRotation()) {
     OLED::drawArea(68, 0, 56, 32, buttonAF);
     OLED::drawArea(12, 0, 56, 32, buttonBF);
@@ -90,16 +90,8 @@ void ui_draw_homescreen_simplified(TemperatureType_t tipTemp) {
     OLED::setCursor(116, 0);
     ui_draw_power_source_icon();
   }
-  tipDisconnectedDisplay = false;
-  if (tipTemp > 55) {
-    tempOnDisplay = true;
-  } else if (tipTemp < 45) {
-    tempOnDisplay = false;
-  }
-  if (isTipDisconnected()) {
-    tempOnDisplay          = false;
-    tipDisconnectedDisplay = true;
-  }
+  const bool tipDisconnectedDisplay = isTipDisconnected();
+  const bool tempOnDisplay = showCoolingTipTemperature(tipTemp, tipDisconnectedDisplay);
   if (tempOnDisplay || tipDisconnectedDisplay) {
     // draw temp over the start soldering button
     // Location changes on screen rotation

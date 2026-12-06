@@ -24,6 +24,9 @@ extern "C" {
 #include "main.hpp"
 #include "power.hpp"
 #include "settingsGUI.hpp"
+#ifdef MODEL_S20
+#include "Setup.h"
+#endif
 #include "stdlib.h"
 #include "string.h"
 #include "ui_drawing.hpp"
@@ -90,6 +93,9 @@ OperatingMode guiHandleDraw(void) {
     setBuzzer(false);
 #endif
 
+#ifdef MODEL_S20
+    newMode = getSettingValue(SettingsOptions::AutoStartMode) == autoStartMode_t::SOLDER ? OperatingMode::Soldering : OperatingMode::HomeScreen;
+#else
     if (getSettingValue(SettingsOptions::AutoStartMode) == autoStartMode_t::SLEEP) {
       lastMovementTime = lastButtonTime = 0; // We mask the values so that sleep goes until user moves again or presses a button
       newMode                           = OperatingMode::Sleeping;
@@ -103,6 +109,7 @@ OperatingMode guiHandleDraw(void) {
       newMode = OperatingMode::HomeScreen;
     }
 
+#endif
     break;
   default:
     /* Fallthrough */
@@ -113,27 +120,32 @@ OperatingMode guiHandleDraw(void) {
     context.scratch_state.state4 = 0;
     newMode                      = gui_solderingMode(buttons, &context);
     break;
+#ifndef SEQURE_UI_ONLY
   case OperatingMode::SolderingProfile:
     newMode = gui_solderingProfileMode(buttons, &context);
     break;
   case OperatingMode::Sleeping:
     newMode = gui_SolderingSleepingMode(buttons, &context);
     break;
+#endif
   case OperatingMode::TemperatureAdjust:
     newMode = gui_solderingTempAdjust(buttons, &context);
     break;
   case OperatingMode::DebugMenuReadout:
     newMode = showDebugMenu(buttons, &context);
     break;
+#ifndef SEQURE_UI_ONLY
   case OperatingMode::CJCCalibration:
     newMode = performCJCC(buttons, &context);
     break;
+#endif
   case OperatingMode::SettingsMenu:
     newMode = gui_SettingsMenu(buttons, &context);
     break;
   case OperatingMode::InitialisationDone:
     newMode = handle_post_init_state();
     break;
+#ifndef SEQURE_UI_ONLY
   case OperatingMode::Hibernating:
     context.scratch_state.state4 = 1;
     gui_SolderingSleepingMode(buttons, &context);
@@ -141,11 +153,19 @@ OperatingMode guiHandleDraw(void) {
       newMode = OperatingMode::Soldering;
     }
     break;
+#endif
   case OperatingMode::ThermalRunaway:
     /*TODO*/
     newMode = OperatingMode::HomeScreen;
     break;
   };
+#ifdef SEQURE_UI_ONLY
+  if (newMode == OperatingMode::SolderingProfile ||
+      newMode == OperatingMode::Sleeping || newMode == OperatingMode::Hibernating ||
+      newMode == OperatingMode::CJCCalibration) {
+    return OperatingMode::HomeScreen;
+  }
+#endif
   return newMode;
 }
 void guiRenderLoop(void) {
@@ -154,6 +174,12 @@ void guiRenderLoop(void) {
   // Post draw we handle any state transitions
 
   if (newMode != currentOperatingMode) {
+#ifdef MODEL_S20
+    if (newMode != OperatingMode::Soldering &&
+        !(newMode == OperatingMode::TemperatureAdjust && currentOperatingMode == OperatingMode::Soldering)) {
+      endS20HeatSession();
+    }
+#endif
     setBuzzer(false); // Ensure buzzer is stopped when changing screen
     context.viewEnterTime = xTaskGetTickCount();
     context.previousMode  = currentOperatingMode;

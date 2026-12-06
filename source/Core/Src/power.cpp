@@ -37,6 +37,10 @@ void setTipX10Watts(int32_t mw) {
 }
 
 uint32_t availableW10(uint8_t sample) {
+#ifdef MODEL_S20
+  (void)sample;
+  return getX10WattageLimits();
+#else
   // P = V^2 / R, v*v = v^2 * 100
   //				R = R*10
   // P therefore is in V^2*100/R*10 = W*10.
@@ -55,6 +59,7 @@ uint32_t availableW10(uint8_t sample) {
 
   // availableMilliWattsX10 is now an accurate representation
   return availableWattsX10;
+#endif
 }
 uint8_t X10WattsToPWM(int32_t x10Watts, uint8_t sample) {
   // Scale input x10Watts to the pwm range available
@@ -66,7 +71,11 @@ uint8_t X10WattsToPWM(int32_t x10Watts, uint8_t sample) {
 
   // Calculate desired x10Watts as a percentage of availableW10
   uint32_t pwm;
-  pwm = (powerPWM * x10Watts) / availableW10(sample);
+  const uint32_t available = availableW10(sample);
+  if (!available) {
+    return 0;
+  }
+  pwm = (powerPWM * x10Watts) / available;
   if (pwm > powerPWM) {
     // constrain to max PWM counter
     pwm = powerPWM;

@@ -2,6 +2,11 @@
 #include "OperatingModes.h"
 #include "SolderingCommon.h"
 #include "ui_drawing.hpp"
+
+#ifdef MODEL_S20
+#include "Setup.h"
+#endif
+
 // State 1 = button locking  (0:unlocked+released, 1:unlocked, 2:locked, 3:locked+released)
 // State 2 = boost mode
 // State 3 = buzzer timer
@@ -106,6 +111,33 @@ OperatingMode gui_solderingMode(const ButtonState buttons, guiContext *cxt) {
    * --> Long hold double button to toggle key lock
    */
 
+#ifdef MODEL_S20
+  const uint8_t fault = getS20HeaterFault();
+  if (fault) {
+    currentTempTargetDegC = 0;
+    setBuzzer(false);
+    OLED::setCursor(0, 0);
+    OLED::print(SmallSymbolState, FontStyle::SMALL);
+    OLED::print(SmallSymbolSpace, FontStyle::SMALL);
+    OLED::printNumber(fault, 1, FontStyle::SMALL);
+    if (fault == 5) {
+      OLED::setCursor(96, 0);
+      OLED::printNumber(getS20HeaterFaultADC(), 4, FontStyle::SMALL);
+    }
+    if (buttons == BUTTON_B_SHORT || buttons == BUTTON_B_LONG || buttons == BUTTON_BOTH) {
+      return OperatingMode::HomeScreen;
+    }
+    return OperatingMode::Soldering;
+  }
+
+  const OperatingMode nextMode = handleSolderingButtons(buttons, cxt);
+  if (nextMode != OperatingMode::Soldering) {
+    currentTempTargetDegC = 0;
+    return nextMode;
+  }
+  refreshS20HeatCommand();
+#endif
+
   // Update the setpoints for the temperature
   if (cxt->scratch_state.state2) {
     if (getSettingValue(SettingsOptions::TemperatureInF)) {
@@ -145,7 +177,11 @@ OperatingMode gui_solderingMode(const ButtonState buttons, guiContext *cxt) {
     ui_draw_soldering_basic_status(cxt->scratch_state.state2);
   }
 
-  bool detailedView = getSettingValue(SettingsOptions::DetailedIDLE) && getSettingValue(SettingsOptions::DetailedSoldering);
+
+#ifdef MODEL_S20
+  return OperatingMode::Soldering;
+#else
+  const bool detailedView = getSettingValue(SettingsOptions::DetailedIDLE) && getSettingValue(SettingsOptions::DetailedSoldering);
   // Check if we should bail due to undervoltage for example
   if (checkExitSoldering()) {
     setBuzzer(false);
@@ -172,4 +208,5 @@ OperatingMode gui_solderingMode(const ButtonState buttons, guiContext *cxt) {
     return OperatingMode::ThermalRunaway;
   }
   return handleSolderingButtons(buttons, cxt);
+#endif
 }

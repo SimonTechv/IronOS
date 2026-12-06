@@ -46,6 +46,9 @@ uint16_t hub238_source_voltage();
 uint8_t hub238_source_currentX100();
 
 uint16_t hub238_getVoltagePDOCurrent(uint8_t voltage);
+#ifdef MODEL_S20
+bool hub238_readS20Power(uint8_t &voltage, uint16_t &currentX100);
+#endif
 
 #endif
 #endif

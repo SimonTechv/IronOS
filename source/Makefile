@@ -6,7 +6,7 @@ ALL_MINIWARE_MODELS=TS100 TS80 TS80P TS101
 ALL_PINECIL_MODELS=Pinecil
 ALL_PINECIL_V2_MODELS=Pinecilv2
 ALL_MHP30_MODELS=MHP30
-ALL_SEQURE_MODELS=S60 S60P T55 S99 Si012ProMax
+ALL_SEQURE_MODELS=S20 S60 S60P T55 S99 Si012ProMax
 ALL_HS01_MODELS=HS01
 ALL_MODELS=$(ALL_MINIWARE_MODELS) $(ALL_PINECIL_MODELS) $(ALL_MHP30_MODELS) $(ALL_PINECIL_V2_MODELS) $(ALL_SEQURE_MODELS) $(ALL_HS01_MODELS)
 
@@ -149,7 +149,12 @@ CPUFLAGS=-mcpu=cortex-m3  \
          -mthumb          \
          -mfloat-abi=soft
 
-ifeq ($(model), S60P)
+ifeq ($(model), S20)
+bootldr_size=0x4800
+DEVICE_DFU_ADDRESS=0x08004800
+# Allow 36 KiB for the application after the 18 KiB stock bootloader.
+flash_size=54k
+else ifeq ($(model), S60P)
 bootldr_size=0x5000
 DEVICE_DFU_ADDRESS=0x08005000
 flash_size=126k

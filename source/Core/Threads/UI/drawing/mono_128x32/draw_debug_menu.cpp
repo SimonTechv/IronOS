@@ -4,11 +4,46 @@
 #include "ui_drawing.hpp"
 
 #ifdef OLED_128x32
+#ifdef SEQURE_UI_ONLY
+#include "Setup.h"
+#endif
 extern osThreadId GUITaskHandle;
 extern osThreadId MOVTaskHandle;
 extern osThreadId PIDTaskHandle;
 
 void ui_draw_debug_menu(const uint8_t item_number) {
+#ifdef SEQURE_UI_ONLY
+  if (item_number == 0) {
+    const uint8_t channels[] = {0, 2, 4, 5};
+    static uint16_t filteredX16[4] = {UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX};
+    static TickType_t lastReading;
+    const TickType_t now = xTaskGetTickCount();
+    const bool stale = now - lastReading > 2 * TICKS_100MS;
+    lastReading = now;
+    for (unsigned i = 0; i < 4; ++i) {
+      OLED::setCursor((i % 2) * 64, (i / 2) * 16);
+      OLED::printNumber(channels[i], 1, FontStyle::SMALL);
+      OLED::print(SmallSymbolSpace, FontStyle::SMALL);
+      const uint16_t sample = readS20RawADC(channels[i]);
+      if (sample == UINT16_MAX) {
+        filteredX16[i] = UINT16_MAX;
+        for (unsigned j = 0; j < 4; ++j) {
+          OLED::print(SmallSymbolMinus, FontStyle::SMALL);
+        }
+      } else {
+        // Exponential moving average, with four fractional bits for sub-count precision.
+        uint16_t &average = filteredX16[i];
+        if (stale || average == UINT16_MAX) {
+          average = sample * 16;
+        } else {
+          average = (7u * average + 16u * sample + 4) / 8;
+        }
+        OLED::printNumber((average + 8) / 16, 4, FontStyle::SMALL);
+      }
+    }
+    return;
+  }
+#endif
   OLED::setCursor(0, 0);                                   // Position the cursor at the 0,0 (top left)
   OLED::print(SmallSymbolVersionNumber, FontStyle::SMALL); // Print version number
   OLED::setCursor(0, 16);                                  // second line
@@ -44,7 +79,15 @@ void ui_draw_debug_menu(const uint8_t item_number) {
     break;
   case 6: // Handle Temp in °C
   {
+#ifdef SEQURE_UI_ONLY
+    int32_t handleTemp = readS20HandleTemperatureX10();
+    if (handleTemp == INT16_MIN) {
+      for (unsigned i = 0; i < 4; ++i) OLED::print(SmallSymbolMinus, FontStyle::SMALL);
+      break;
+    }
+#else
     int32_t handleTemp = getHandleTemperature(0);
+#endif
     if (handleTemp < 0) {
       OLED::print(SmallSymbolMinus, FontStyle::SMALL);
       handleTemp = -handleTemp;

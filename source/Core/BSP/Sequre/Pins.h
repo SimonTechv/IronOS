@@ -9,7 +9,7 @@
 #define BSP_SEQURE_PINS_H_
 #include "configuration.h"
 
-#ifdef MODEL_S60
+#if defined(MODEL_S60) || defined(MODEL_S20)
 
 #define KEY_B_Pin             GPIO_PIN_1
 #define KEY_B_GPIO_Port       GPIOB
@@ -35,9 +35,14 @@
 #define SCL2_GPIO_Port        GPIOB
 #define SDA2_Pin              GPIO_PIN_7
 #define SDA2_GPIO_Port        GPIOB
+#ifdef MODEL_S20
+#define BUZZER_Pin GPIO_PIN_12
+#define BUZZER_GPIO_Port GPIOB
+#else
 // Pin gets pulled high on movement
 #define MOVEMENT_Pin       GPIO_PIN_3
 #define MOVEMENT_GPIO_Port GPIOA
+#endif
 
 #endif
 

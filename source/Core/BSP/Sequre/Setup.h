@@ -25,6 +25,17 @@ extern TIM_HandleTypeDef htim4;
 extern TIM_HandleTypeDef htim2;
 extern TIM_HandleTypeDef htim3; // Buzzer tone generator
 void                     Setup_HAL();
+#ifdef SEQURE_UI_ONLY
+void                     sampleS20Inputs(void);
+uint16_t                 readS20RawADC(uint8_t channel);
+uint16_t                 getS20TipTemperatureC(void);
+uint8_t                  getS20HeaterFault(void);
+uint16_t                 getS20HeaterFaultADC(void);
+void                     refreshS20HeatCommand(void);
+void                     endS20HeatSession(void);
+int16_t                  readS20HandleTemperatureX10(void);
+bool                     pulseS20Heater(uint8_t milliseconds);
+#endif
 uint16_t                 getADCHandleTemp(uint8_t sample);
 uint16_t                 getADCVin(uint8_t sample);
 int16_t                  getMCUTemperatureC(void);

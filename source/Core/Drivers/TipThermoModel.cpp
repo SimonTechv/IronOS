@@ -11,6 +11,9 @@
 #include "Types.h"
 #include "Utils.hpp"
 #include "configuration.h"
+#ifdef MODEL_S20
+#include "Setup.h"
+#endif
 #include "main.hpp"
 #include "power.hpp"
 /*
@@ -83,6 +86,10 @@ TemperatureType_t TipThermoModel::convertFtoC(TemperatureType_t degF) {
   return ((degF - 32) * 5) / 9;
 }
 TemperatureType_t TipThermoModel::getTipInC(bool sampleNow) {
+#ifdef MODEL_S20
+  (void)sampleNow;
+  return getS20TipTemperatureC();
+#else
   TemperatureType_t currentTipTempInC = TipThermoModel::convertTipRawADCToDegC(getTipRawTemp(sampleNow));
   currentTipTempInC += getHandleTemperature(sampleNow) / 10; // Add handle offset
 
@@ -90,6 +97,7 @@ TemperatureType_t TipThermoModel::getTipInC(bool sampleNow) {
     return 0;
   }
   return currentTipTempInC;
+#endif
 }
 
 TemperatureType_t TipThermoModel::getTipInF(bool sampleNow) {
