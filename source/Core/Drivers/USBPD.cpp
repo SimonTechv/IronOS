@@ -277,7 +277,7 @@ bool EPREvaluateCapabilityFunc(const epr_pd_msg *capabilities, pd_msg *request) 
 
     /* Update requested voltage */
     requested_voltage_mv    = bestIndexVoltage;
-    powerSupplyWattageLimit = bestIndexVoltage * bestIndexCurrent / 100 / 1000; // Set watts for limit from PSU limit
+    powerSupplyWattageLimit = (bestIndexVoltage * bestIndexCurrent / 100 / 1000) * 10; // Set tenths of watts for limit from PSU limit
 
   } else {
     /* Nothing matched (or no configuration), so get 5 V at low current */
@@ -327,7 +327,7 @@ bool pdbs_dpm_evaluate_capability(const pd_msg *capabilities, pd_msg *request) {
 
     /* Update requested voltage */
     requested_voltage_mv    = bestIndexVoltage;
-    powerSupplyWattageLimit = bestIndexVoltage * bestIndexCurrent / 100 / 1000; // Set watts for limit from PSU limit
+    powerSupplyWattageLimit = (bestIndexVoltage * bestIndexCurrent / 100 / 1000) * 10; // Set tenths of watts for limit from PSU limit
 
   } else {
     /* Nothing matched (or no configuration), so get 5 V at low current */

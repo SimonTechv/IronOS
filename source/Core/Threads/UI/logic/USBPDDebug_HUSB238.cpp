@@ -15,7 +15,7 @@ OperatingMode showPDDebug(const ButtonState buttons, guiContext *cxt) {
   if (*screen == 0) {
     // Print the PD Debug state
     uint16_t temp = hub238_debug_state();
-#ifdef SEQURE_UI_ONLY
+#ifdef MODEL_S20
     OLED::setCursor(0, 0);
     OLED::print(SmallSymbolPDDebug, FontStyle::SMALL);
     OLED::setCursor(0, 16);
@@ -47,7 +47,7 @@ OperatingMode showPDDebug(const ButtonState buttons, guiContext *cxt) {
   if (buttons == BUTTON_B_SHORT) {
     return OperatingMode::InitialisationDone;
   } else if (buttons == BUTTON_F_SHORT) {
-    *screen++;
+    ++*screen;
   }
 
   return OperatingMode::UsbPDDebug;

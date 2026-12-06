@@ -16,6 +16,10 @@
 #include "power.hpp"
 #include "task.h"
 
+#ifndef PID_MAX_SETPOINT_C
+#define PID_MAX_SETPOINT_C 450
+#endif
+
 #ifdef POW_PD
 #if POW_PD == 1
 #include "USBPD.h"
@@ -24,204 +28,116 @@
 
 TaskHandle_t               pidTaskNotification         = NULL;
 volatile TemperatureType_t currentTempTargetDegC       = 0; // Current temperature target in C
-int32_t                    powerSupplyWattageLimit     = 0;
-uint8_t                    heaterThermalRunawayCounter = 0;
+volatile int32_t           powerSupplyWattageLimit     = 0;
+volatile uint8_t           heaterThermalRunawayCounter = 0;
+
+static volatile TickType_t heaterCommandUpdated;
+static volatile HeaterFault heaterFault;
+static volatile uint16_t heaterFaultADC;
+
+void setHeaterTarget(TemperatureType_t targetDegC) {
+  taskENTER_CRITICAL();
+  if (targetDegC == 0 && currentTempTargetDegC != 0) {
+    setTipPWM(0, false);
+  }
+  currentTempTargetDegC = targetDegC;
+  heaterCommandUpdated = xTaskGetTickCount();
+  taskEXIT_CRITICAL();
+}
+
+HeaterFault getHeaterFault() { return heaterFault; }
+uint16_t getHeaterFaultADC() { return heaterFaultADC; }
+
+void acknowledgeHeaterFault() {
+  taskENTER_CRITICAL();
+  heaterFault = HeaterFault::None;
+  heaterThermalRunawayCounter = 0;
+  taskEXIT_CRITICAL();
+}
 
 #ifdef MODEL_S20
 #include "HUB238.hpp"
-#include "Setup.h"
 
-static volatile uint16_t s20TipTemperature;
-static volatile uint8_t s20HeaterFault;
-static volatile uint16_t s20HeaterFaultADC;
-static volatile bool s20SessionRequested;
-static volatile TickType_t s20CommandUpdated;
+static bool haveHeated;
+static uint16_t pendingOvertempADC;
+static unsigned startupEnergyMilliJoules;
+static uint16_t startupTip;
+static TickType_t lastRise;
+static uint16_t riseReference;
 
-extern "C" uint16_t getS20TipTemperatureC() { return s20TipTemperature; }
-extern "C" uint8_t getS20HeaterFault() { return s20HeaterFault; }
-extern "C" uint16_t getS20HeaterFaultADC() { return s20HeaterFaultADC; }
-
-extern "C" void refreshS20HeatCommand() {
-  s20CommandUpdated = xTaskGetTickCount();
-  s20SessionRequested = true;
-}
-
-extern "C" void endS20HeatSession() {
-  currentTempTargetDegC = 0;
-  s20SessionRequested = false;
-}
-
-static volatile uint16_t s20PowerLimitX10;
-
-int32_t getX10WattageLimits() { return s20PowerLimitX10; }
-
-static int s20PowerBudgetMilliwatts(uint16_t measuredVoltageX10, int onPowerMilliwatts) {
-  uint8_t pdVoltage = 0;
-  uint16_t pdCurrentX100 = 0;
-  if (!hub238_readS20Power(pdVoltage, pdCurrentX100) && measuredVoltageX10 > 55) {
-    return 0;
-  }
-
-  int budget = HARDWARE_MAX_WATTAGE_X10 * 100;
-  if (pdVoltage) {
-    const int voltageDifference = static_cast<int>(measuredVoltageX10) - pdVoltage * 10;
-    if (pdVoltage > USB_PD_VMAX || voltageDifference < -8 || voltageDifference > 8) {
-      // During PDO changes, wait for the measured rail to match the contract.
-      return 0;
-    }
-    const int pdBudget = pdVoltage * pdCurrentX100 * 10;
-    if (budget > pdBudget) budget = pdBudget;
-  }
-  const uint16_t userLimit = getSettingValue(SettingsOptions::PowerLimit);
-  if (userLimit && budget > userLimit * 1000) budget = userLimit * 1000;
-
-  const int timerBudget = onPowerMilliwatts * S20_MAX_PULSE_MS / S20_HEAT_PERIOD_MS;
-  return budget < timerBudget ? budget : timerBudget;
-}
-
-void startPIDTask(void const *argument __unused) {
-  constexpr TickType_t period = pdMS_TO_TICKS(S20_HEAT_PERIOD_MS);
-  constexpr int coldTipADC = 115; // Midpoint of 113 and 117 measured cold on this board.
-  constexpr int handleCutoffX10 = 800;
-  constexpr int tipOvertempC = MAX_TEMP_C + 20;
-  constexpr unsigned minimumRiseEnergyMilliJoules = 8000;
-  bool haveHeated = false;
-  uint16_t pendingOvertempADC = 0;
-  int integralMilliwatts = 0;
-  unsigned startupEnergyMilliJoules = 0;
-  uint16_t startupTip = 0;
-  TickType_t lastRise = 0;
-  uint16_t riseReference = 0;
-
-  for (;;) {
-    TickType_t cycle = xTaskGetTickCount();
-    sampleS20Inputs();
-    const uint16_t tip = readS20RawADC(0);
-    const int16_t handle = readS20HandleTemperatureX10();
-    const bool tipValid = tip >= 25 && tip < 4000;
-    if (tipValid && handle != INT16_MIN) {
-      const int deltaC = (static_cast<int>(tip) - coldTipADC) * 55 / 393;
-      const int temperature = handle / 10 + deltaC;
-      s20TipTemperature = temperature > 0 ? temperature : 0;
+static bool s20CanHeat(TemperatureType_t target, uint16_t tip, int16_t handle, uint16_t vinX10) {
+  if (target <= 0) {
+    haveHeated = false;
+    pendingOvertempADC = 0;
+    startupEnergyMilliJoules = 0;
+    startupTip = tip;
+  } else if (heaterFault == HeaterFault::None) {
+    const int safetyTemperature = handle / 10 +
+        (static_cast<int>(tip) - S20_COLD_TIP_ADC) * S20_TIP_DELTA_C_NUMERATOR / S20_TIP_DELTA_C_DENOMINATOR;
+    if (tip < S20_TIP_MIN_ADC || tip >= S20_TIP_OPEN_ADC) {
+      heaterFault = HeaterFault::TipSensor;
+    } else if (handle < 0 || handle >= S20_HANDLE_CUTOFF_X10) {
+      heaterFault = HeaterFault::HandleSensor;
+    } else if (vinX10 > USB_PD_VMAX * 10 + 5) {
+      heaterFault = HeaterFault::InputOvervoltage;
+    } else if (safetyTemperature >= MAX_TEMP_C + S20_TIP_OVERTEMP_MARGIN_C) {
+      // Skip this pulse immediately; latch only if the next off sample confirms the trip.
+      if (pendingOvertempADC) {
+        heaterFaultADC = tip > pendingOvertempADC ? tip : pendingOvertempADC;
+        heaterFault = HeaterFault::TipOvertemperature;
+      }
+      pendingOvertempADC = tip;
     } else {
-      s20TipTemperature = 0;
-    }
-
-    const int target = currentTempTargetDegC;
-    unsigned pulseMs = 0;
-    int averageMilliwatts = 0;
-    if (!s20SessionRequested) {
-      haveHeated = false;
-      s20HeaterFault = 0;
-      s20PowerLimitX10 = 0;
-    }
-
-    if (!s20SessionRequested || target <= 0) {
       pendingOvertempADC = 0;
-      integralMilliwatts = 0;
-      startupEnergyMilliJoules = 0;
-      startupTip = tip;
-      lastRise = cycle;
-      riseReference = tip;
-    } else if (!s20HeaterFault) {
-      const uint16_t vinX10 = getInputVoltageX10(0, 0);
-      if (!tipValid) {
-        s20HeaterFault = 1;
-      } else if (handle < 0 || handle >= handleCutoffX10) {
-        s20HeaterFault = 2;
-      } else if (vinX10 > USB_PD_VMAX * 10 + 5) {
-        s20HeaterFault = 3;
-      } else if (haveHeated && s20TipTemperature >= tipOvertempC) {
-        // Omit the next heater pulse immediately. Latch the trip only if the
-        // temperature is still high at the next sample with the heater off.
-        if (pendingOvertempADC) {
-          s20HeaterFaultADC = tip > pendingOvertempADC ? tip : pendingOvertempADC;
-          s20HeaterFault = 5;
-        }
-        pendingOvertempADC = tip;
-        integralMilliwatts = 0;
-      } else if (xTaskGetTickCount() - s20CommandUpdated > 2 * TICKS_SECOND) {
-        s20HeaterFault = 7;
-      } else if (vinX10 >= 45) {
-        pendingOvertempADC = 0;
-        const int onPowerMilliwatts = vinX10 * vinX10 * 100 / TIP_RESISTANCE;
-        const int powerLimit = s20PowerBudgetMilliwatts(vinX10, onPowerMilliwatts);
-        s20PowerLimitX10 = powerLimit / 100;
-
-        // The PD status read may wait on the shared I2C bus.
-        if (powerLimit && target == currentTempTargetDegC && s20SessionRequested &&
-            xTaskGetTickCount() - s20CommandUpdated <= 2 * TICKS_SECOND) {
-          const int setpoint = target > MAX_TEMP_C ? MAX_TEMP_C : target;
-          const int error = setpoint - s20TipTemperature;
-          const int proportionalMilliwatts = error * 190;
-          if (error < 0 || integralMilliwatts + proportionalMilliwatts < powerLimit) {
-            integralMilliwatts += error;
-          }
-          if (integralMilliwatts < 0) integralMilliwatts = 0;
-          if (integralMilliwatts > powerLimit) integralMilliwatts = powerLimit;
-          int command = proportionalMilliwatts + integralMilliwatts;
-          if (command < 0 || error < -3) command = 0;
-          if (command > powerLimit) command = powerLimit;
-          pulseMs = command * S20_HEAT_PERIOD_MS / onPowerMilliwatts;
-
-          if (startupEnergyMilliJoules != UINT32_MAX) {
-            if (error <= 10 || !haveHeated) {
-              startupEnergyMilliJoules = 0;
-              startupTip = tip;
-            } else if (tip >= startupTip + 8) {
-              startupEnergyMilliJoules = UINT32_MAX;
-            } else if (tip < startupTip) {
-              startupTip = tip;
-            }
-            if (startupEnergyMilliJoules != UINT32_MAX &&
-                startupEnergyMilliJoules >= minimumRiseEnergyMilliJoules) {
-              s20HeaterFault = 4;
-            }
-          }
-          if (error <= 15 || !pulseMs || command < powerLimit / 2 || tip >= riseReference + 8) {
-            lastRise = cycle;
-            riseReference = tip;
-          } else if (cycle - lastRise >= THERMAL_RUNAWAY_TIME_SEC * TICKS_SECOND) {
-            s20HeaterFault = 4;
-          }
-
-          if (pulseMs && !s20HeaterFault) {
-            // Pace from the actual pulse start, including after any delay on the I2C bus.
-            cycle = xTaskGetTickCount();
-            if (pulseS20Heater(pulseMs)) {
-              haveHeated = true;
-              if (error > 10 && startupEnergyMilliJoules != UINT32_MAX) {
-                startupEnergyMilliJoules += pulseMs * onPowerMilliwatts / 1000;
-              }
-              averageMilliwatts = pulseMs * onPowerMilliwatts / S20_HEAT_PERIOD_MS;
-            } else {
-              s20HeaterFault = 6;
-            }
-          }
-        } else {
-          integralMilliwatts = 0;
-          lastRise = cycle;
-          riseReference = tip;
-        }
-      } else {
-        pendingOvertempADC = 0;
-        s20PowerLimitX10 = 0;
-        integralMilliwatts = 0;
-        lastRise = cycle;
-        riseReference = tip;
+      const uint16_t pdVoltage = hub238_source_voltage();
+      const int voltageDifference = vinX10 - pdVoltage * 10;
+      if (vinX10 >= 45 && pdVoltage <= USB_PD_VMAX &&
+          (pdVoltage ? voltageDifference >= -8 && voltageDifference <= 8 : vinX10 <= 55)) {
+        return true;
       }
     }
-
-    x10WattHistory.update(averageMilliwatts / 100);
-    resetWatchdog();
-    vTaskDelayUntil(&cycle, period);
   }
+  lastRise = xTaskGetTickCount();
+  riseReference = tip;
+  if (heaterFault != HeaterFault::None) {
+    heaterThermalRunawayCounter = 255;
+  }
+  return false;
 }
 
-#else
+static bool s20CheckHeatingProgress(TemperatureType_t error, uint16_t tip, int32_t x10Watts) {
+  if (startupEnergyMilliJoules != UINT32_MAX) {
+    if (error <= 10 || !haveHeated) {
+      startupEnergyMilliJoules = 0;
+      startupTip = tip;
+    } else if (tip >= startupTip + 8) {
+      startupEnergyMilliJoules = UINT32_MAX;
+    } else if (tip < startupTip) {
+      startupTip = tip;
+    }
+  }
+  const TickType_t now = xTaskGetTickCount();
+  const bool startupFailed = startupEnergyMilliJoules != UINT32_MAX &&
+                             startupEnergyMilliJoules >= S20_MINIMUM_RISE_ENERGY_MJ;
+  const bool sustainedDemand = error > 15 && x10Watts > 0 && x10Watts >= getX10WattageLimits() / 2;
+  if (!sustainedDemand || tip >= riseReference + 8) {
+    lastRise = now;
+    riseReference = tip;
+  }
+  if (startupFailed || (sustainedDemand && now - lastRise >= THERMAL_RUNAWAY_TIME_SEC * TICKS_SECOND)) {
+    heaterFault = HeaterFault::NoTemperatureRise;
+    heaterThermalRunawayCounter = 255;
+    return false;
+  }
+  return true;
+}
 
+#endif
+
+#ifndef NO_KEEP_AWAKE_PULSE
 static TickType_t powerPulseWaitUnit     = 25 * TICKS_100MS;
 static TickType_t powerPulseDurationUnit = (5 * TICKS_100MS) / 2;
+#endif
 
 static int32_t getPIDResultX10Watts(TemperatureType_t set_point, TemperatureType_t current_value);
 static void    detectThermalRunaway(const TemperatureType_t currentTipTempInC, const uint32_t x10WattsOut);
@@ -236,8 +152,7 @@ void startPIDTask(void const *argument __unused) {
    */
   setTipX10Watts(0); // disable the output at startup
 
-  currentTempTargetDegC = 0; // Force start with no output (off). If in sleep / soldering this will
-                             // be over-ridden rapidly
+  setHeaterTarget(0);
 
   pidTaskNotification = xTaskGetCurrentTaskHandle();
 
@@ -281,6 +196,27 @@ void startPIDTask(void const *argument __unused) {
       TemperatureType_t currentTipTempInC = TipThermoModel::getTipInC(true);
 
       PIDTempTarget = currentTempTargetDegC;
+      if (xTaskGetTickCount() - heaterCommandUpdated >= 2 * TICKS_SECOND) {
+#ifdef MODEL_S20
+        if (PIDTempTarget > 0 && heaterFault == HeaterFault::None) {
+          heaterFault = HeaterFault::CommandTimeout;
+          heaterThermalRunawayCounter = 255;
+        }
+#endif
+#ifdef TIP_PID_RESET_WHEN_OFF
+        getPIDResultX10Watts(0, 0);
+#endif
+        setTipX10Watts(0);
+        resetWatchdog();
+        continue;
+      }
+#ifdef MODEL_S20
+      const uint16_t tip = getTipRawTemp(0) / S20_ADC_OVERSAMPLE_SCALE;
+      const uint16_t vinX10 = getInputVoltageX10(0, 0);
+      if (!s20CanHeat(PIDTempTarget, tip, getHandleTemperature(0), vinX10)) {
+        PIDTempTarget = 0;
+      }
+#endif
 #ifdef POW_DC
       // Never drive the tip below the DC minimum input voltage (9 V, or the battery cell cut-off). The soldering
       // mode exits on undervoltage as well, but only after its 2 s ADC settling delay; a 5 V USB host port would
@@ -298,10 +234,8 @@ void startPIDTask(void const *argument __unused) {
       }
 #endif
       if (PIDTempTarget > 0) {
-        // Cap the max set point to 450C
-        if (PIDTempTarget > 450) {
-          // Maximum allowed output
-          PIDTempTarget = 450;
+        if (PIDTempTarget > PID_MAX_SETPOINT_C) {
+          PIDTempTarget = PID_MAX_SETPOINT_C;
         }
         // Safety check that not aiming higher than current tip can measure
         if (PIDTempTarget > TipThermoModel::getTipMaxInC()) {
@@ -309,11 +243,32 @@ void startPIDTask(void const *argument __unused) {
         }
 
         x10WattsOut = getPIDResultX10Watts(PIDTempTarget, currentTipTempInC);
+#ifdef MODEL_S20
+        if (currentTipTempInC > PIDTempTarget + 3 || !s20CheckHeatingProgress(PIDTempTarget - currentTipTempInC, tip, x10WattsOut)) {
+          x10WattsOut = 0;
+        }
+#endif
         detectThermalRunaway(currentTipTempInC, x10WattsOut);
       } else {
+#ifdef TIP_PID_RESET_WHEN_OFF
+        getPIDResultX10Watts(0, 0);
+#endif
         detectThermalRunaway(currentTipTempInC, 0);
       }
       setOutputx10WattsViaFilters(x10WattsOut);
+#ifdef MODEL_S20
+      if (const uint8_t pulseMs = getHeaterPulseMilliseconds()) {
+        haveHeated = true;
+        if (PIDTempTarget - currentTipTempInC > 10 && startupEnergyMilliJoules != UINT32_MAX) {
+          startupEnergyMilliJoules += pulseMs * vinX10 * vinX10 / (TIP_RESISTANCE * 10);
+        }
+      } else if (x10WattsOut && heaterThermalRunawayCounter <= 8 &&
+                 X10WattsToPWM(x10WattsOut, 0) * S20_MAX_PULSE_MS >= powerPWM) {
+        heaterFault = HeaterFault::HeaterTimer;
+        heaterThermalRunawayCounter = 255;
+        setTipPWM(0, false);
+      }
+#endif
     } else {
       // ADC interrupt timeout
       setTipPWM(0, false);
@@ -355,15 +310,25 @@ template <class T, T Kp, T Ki, T Kd, T integral_limit_scale> struct PID {
     } else
 #endif
     {
-      integration_running_sum += (target_delta * (T)interval_ms * Ki) / 1000;
+#ifdef TIP_PID_ANTI_WINDUP
+      if (target_delta < 0 || kp_result + integration_running_sum / 100 < max_output)
+#endif
+      {
+        integration_running_sum += (target_delta * (T)interval_ms * Ki) / 1000;
+      }
     }
 
     // We constrain integration_running_sum to limit windup
     // This is not overly required for most use cases but can prevent large overshoot in constrained implementations
     if (integration_running_sum > integral_limit_scale * max_output) {
       integration_running_sum = integral_limit_scale * max_output;
+#ifdef TIP_PID_ANTI_WINDUP
+    } else if (integration_running_sum < 0) {
+      integration_running_sum = 0;
+#else
     } else if (integration_running_sum < -integral_limit_scale * max_output) {
       integration_running_sum = -integral_limit_scale * max_output;
+#endif
     }
     // Calculate the integral term, we use a shift 100 to get precision in integral as we often need small amounts
     T ki_result = integration_running_sum / 100;
@@ -425,7 +390,16 @@ int32_t getPIDResultX10Watts(TemperatureType_t set_point, TemperatureType_t curr
   static PID<TemperatureType_t, TIP_PID_LOW_KP, TIP_PID_LOW_KI, TIP_PID_KD, TIP_PID_INTEGRAL_LIMIT_SCALE> pidLow = {0, 0};
 #endif
 
-  const TickType_t interval = (xTaskGetTickCount() - lastCall);
+#ifdef TIP_PID_RESET_WHEN_OFF
+  if (set_point == 0) {
+    pid = {};
+    lastCall = 0;
+    return 0;
+  }
+  const TickType_t interval = lastCall == 0 ? S20_HEAT_PERIOD_MS : xTaskGetTickCount() - lastCall;
+#else
+  const TickType_t interval = xTaskGetTickCount() - lastCall;
+#endif
 
 #else
   static Integrator<TemperatureType_t> powerStore = {0};
@@ -493,6 +467,15 @@ void detectThermalRunaway(const TemperatureType_t currentTipTempInC, const uint3
 
   static bool haveSeenDelta = false;
 
+#ifdef MODEL_S20
+  if (currentTipTempInC == TipThermoModel::InvalidTemperature || !thisCycleIsHeating) {
+    tiptempMin = 0xFFFF;
+    tipTempMax = 0;
+    heatCycleStart = 0;
+    haveSeenDelta = false;
+    return;
+  }
+#endif
   // Check for readings being pegged at the top of the ADC while the heater is off
   if (!thisCycleIsHeating && (getTipRawTemp(0) > (ADC_MAX_READING - 8)) && heaterThermalRunawayCounter < 255) {
     heaterThermalRunawayCounter++;
@@ -531,12 +514,12 @@ void detectThermalRunaway(const TemperatureType_t currentTipTempInC, const uint3
 
 int32_t getX10WattageLimits() {
   int32_t limit = availableW10(0);
-
   if (getSettingValue(SettingsOptions::PowerLimit) && limit > (getSettingValue(SettingsOptions::PowerLimit) * 10)) {
     limit = getSettingValue(SettingsOptions::PowerLimit) * 10;
   }
-  if (powerSupplyWattageLimit && limit > powerSupplyWattageLimit * 10) {
-    limit = powerSupplyWattageLimit * 10;
+  const int32_t supplyLimit = powerSupplyWattageLimit;
+  if (supplyLimit && limit > supplyLimit) {
+    limit = supplyLimit;
   }
 #ifdef ENFORCE_HARDWARE_MAX_WATTAGE
   // Never exceed what the output stage is rated for, even on DC input where there is no supply limit
@@ -562,11 +545,12 @@ int32_t getX10WattageLimits() {
 }
 
 void setOutputx10WattsViaFilters(int32_t x10WattsOut) {
-  static TickType_t lastPowerPulseStart = 0;
-  static TickType_t lastPowerPulseEnd   = 0;
 #ifdef SLEW_LIMIT
   static int32_t x10WattsOutLast = 0;
 #endif
+#ifndef NO_KEEP_AWAKE_PULSE
+  static TickType_t lastPowerPulseStart = 0;
+  static TickType_t lastPowerPulseEnd   = 0;
 
   // If the user turns on the option of using an occasional pulse to keep the power bank on
   if (getSettingValue(SettingsOptions::KeepAwakePulse)) {
@@ -582,6 +566,8 @@ void setOutputx10WattsViaFilters(int32_t x10WattsOut) {
       x10WattsOut = getSettingValue(SettingsOptions::KeepAwakePulse);
     }
   }
+
+#endif
 
   // Secondary safety check to forcefully disable header when within ADC noise of top of ADC
   if (getTipRawTemp(0) > (0x7FFF - 32)) {
@@ -602,5 +588,3 @@ void setOutputx10WattsViaFilters(int32_t x10WattsOut) {
   setTipX10Watts(x10WattsOut);
   resetWatchdog();
 }
-
-#endif

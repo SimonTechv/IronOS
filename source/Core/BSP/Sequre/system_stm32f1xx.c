@@ -35,6 +35,16 @@ const uint8_t APBPrescTable[8U]  = {0, 0, 0, 0, 1, 2, 3, 4};
  * @param  None
  * @retval None
  */
+#ifdef MODEL_S20
+// Called from the reset handler before C data initialization. PB8 is TIM4 CH3.
+void holdHeaterPinLowAtReset(void) {
+  SET_BIT(RCC->APB2ENR, RCC_APB2ENR_IOPBEN);
+  (void)RCC->APB2ENR; // Wait for the peripheral clock enable to take effect.
+  GPIOB->BSRR = GPIO_BSRR_BR8;
+  MODIFY_REG(GPIOB->CRH, GPIO_CRH_CNF8 | GPIO_CRH_MODE8, GPIO_CRH_MODE8_1);
+}
+#endif
+
 void SystemInit(void) {
   /* Reset the RCC clock configuration to the default reset state(for debug purpose) */
   /* Set HSION bit */

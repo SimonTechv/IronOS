@@ -13,6 +13,8 @@
 #define SRC_TIPTHERMOMODEL_H_
 class TipThermoModel {
 public:
+  static constexpr TemperatureType_t InvalidTemperature = INT16_MIN;
+
   // These are the main two functions
   static TemperatureType_t getTipInC(bool sampleNow = false);
   static TemperatureType_t getTipInF(bool sampleNow = false);

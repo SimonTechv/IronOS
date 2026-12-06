@@ -56,6 +56,11 @@ static void checkBLERebootNeeded(void) {
 #endif
 
 void saveSettings() {
+#ifdef SETTINGS_FLASH_CAPACITY_CHECK
+  if (!flash_settings_page_available()) {
+    return;
+  }
+#endif
 #ifdef CANT_DIRECT_READ_SETTINGS
   // For these devices flash is not 1:1 mapped, so need to read into staging buffer
   systemSettingsType settings;
@@ -76,7 +81,12 @@ void saveSettings() {
 }
 
 bool loadSettings() {
-  // We read the flash
+#ifdef SETTINGS_FLASH_CAPACITY_CHECK
+  if (!flash_settings_page_available()) {
+    memset((void *)&systemSettings, 0xFF, sizeof(systemSettingsType));
+    return sanitiseSettings();
+  }
+#endif
   flash_read_buffer((uint8_t *)&systemSettings, sizeof(systemSettingsType));
   // Then ensure all values are valid
   return sanitiseSettings();

@@ -24,6 +24,20 @@ extern expMovingAverage<uint32_t, wattHistoryFilter> x10WattHistory;
 
 uint32_t availableW10(uint8_t sample);
 int32_t  getX10WattageLimits(); // Effective x10 W limit after supply / user / hardware / derate limits (PIDThread)
+enum class HeaterFault : uint8_t {
+  None,
+  TipSensor,
+  HandleSensor,
+  InputOvervoltage,
+  NoTemperatureRise,
+  TipOvertemperature,
+  HeaterTimer,
+  CommandTimeout,
+};
+
+HeaterFault getHeaterFault();
+uint16_t getHeaterFaultADC();
+void acknowledgeHeaterFault();
 void     setTipX10Watts(int32_t mw);
 uint8_t  X10WattsToPWM(int32_t milliWatts, uint8_t sample = 0);
 #endif /* POWER_HPP_ */

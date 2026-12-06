@@ -121,6 +121,12 @@ typedef enum {
   ZERO   = 3, // Power on only (No heat Mode)
 } autoStartMode_t;
 
+#ifdef NO_SLEEP_MODE
+constexpr auto autoStartModeMax = autoStartMode_t::SOLDER;
+#else
+constexpr auto autoStartModeMax = autoStartMode_t::ZERO;
+#endif
+
 typedef enum {
   RIGHT = 0, // Right-hand screen orientation
   LEFT  = 1, // Left-hand screen orientation

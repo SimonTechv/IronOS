@@ -9,13 +9,13 @@
 #include "history.hpp"
 #include "ui_drawing.hpp"
 
-extern uint8_t heaterThermalRunawayCounter;
+extern volatile uint8_t heaterThermalRunawayCounter;
 
 bool checkExitSoldering(void) {
 #ifdef TIP_SHORT_DETECTION
   // Heater is already off, just show the warning
   if (isTipShorted()) {
-    currentTempTargetDegC = 0;
+    setHeaterTarget(0);
     warnUser(translatedString(Tr->WarningTipShorted), BUTTON_NONE);
     OLED::refresh();
     GUIDelay();
@@ -42,7 +42,7 @@ bool checkExitSoldering(void) {
 
         // Movement occurred in last update
         if (((TickType_t)(xTaskGetTickCount() - lastMovementTime)) < (TickType_t)(TICKS_SECOND / 5)) {
-          currentTempTargetDegC = 0;
+          setHeaterTarget(0);
           lastMovementTime      = 0;
           return true;
         }
@@ -101,6 +101,9 @@ TemperatureType_t getTipTemp(void) {
 #ifdef FILTER_DISPLAYED_TIP_TEMP
   static history<TemperatureType_t, FILTER_DISPLAYED_TIP_TEMP> Filter_Temp;
   TemperatureType_t                                            reading = getSettingValue(SettingsOptions::TemperatureInF) ? TipThermoModel::getTipInF() : TipThermoModel::getTipInC();
+  if (reading == TipThermoModel::InvalidTemperature) {
+    return reading;
+  }
   Filter_Temp.update(reading);
   return Filter_Temp.average();
 

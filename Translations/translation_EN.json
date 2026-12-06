@@ -30,6 +30,24 @@
     "WarningThermalRunaway": {
       "message": "Thermal\nRunaway"
     },
+    "WarningS20TipSensor": {
+      "message": "Tip sensor"
+    },
+    "WarningS20HandleSensor": {
+      "message": "Handle sensor"
+    },
+    "WarningS20InputOvervoltage": {
+      "message": "Input voltage"
+    },
+    "WarningS20TipOvertemperature": {
+      "message": "Tip too hot"
+    },
+    "WarningS20HeaterTimer": {
+      "message": "Heater timer"
+    },
+    "WarningS20CommandTimeout": {
+      "message": "Heater timeout"
+    },
     "WarningTipShorted": {
       "message": "!Tip Shorted!"
     },

@@ -8,6 +8,11 @@ void ui_draw_tip_temperature(bool symbol, const FontStyle font) {
   // Draw tip temp handling unit conversion & tolerance near setpoint
   TemperatureType_t Temp = getTipTemp();
 
+  if (Temp == TipThermoModel::InvalidTemperature) {
+    OLED::print(SmallSymbolMinus, FontStyle::SMALL);
+    OLED::print(SmallSymbolMinus, FontStyle::SMALL);
+    return;
+  }
   OLED::printNumber(Temp, 3, font); // Draw the tip temp out
   if (symbol) {
     // For big font, can draw nice symbols, otherwise fall back to chars

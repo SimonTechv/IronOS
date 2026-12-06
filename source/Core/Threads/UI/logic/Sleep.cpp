@@ -17,12 +17,12 @@ OperatingMode gui_SolderingSleepingMode(const ButtonState buttons, guiContext *c
 
   if (cxt->scratch_state.state4) {
     // Hibernating mode
-    currentTempTargetDegC = 0;
+    setHeaterTarget(0);
   } else {
     if (getSettingValue(SettingsOptions::TemperatureInF)) {
-      currentTempTargetDegC = TipThermoModel::convertFtoC(min(getSettingValue(SettingsOptions::SleepTemp), getSettingValue(SettingsOptions::SolderingTemp)));
+      setHeaterTarget(TipThermoModel::convertFtoC(min(getSettingValue(SettingsOptions::SleepTemp), getSettingValue(SettingsOptions::SolderingTemp))));
     } else {
-      currentTempTargetDegC = min(getSettingValue(SettingsOptions::SleepTemp), getSettingValue(SettingsOptions::SolderingTemp));
+      setHeaterTarget(min(getSettingValue(SettingsOptions::SleepTemp), getSettingValue(SettingsOptions::SolderingTemp)));
     }
   }
   // draw the lcd
@@ -40,7 +40,7 @@ OperatingMode gui_SolderingSleepingMode(const ButtonState buttons, guiContext *c
 
   if (shouldShutdown()) {
     // shutdown
-    currentTempTargetDegC = 0;
+    setHeaterTarget(0);
     return OperatingMode::HomeScreen;
   }
   if (cxt->scratch_state.state4) {

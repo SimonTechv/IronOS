@@ -32,6 +32,7 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef *hadc) {
   if (hadc->Instance == ADC1) {
     __HAL_RCC_ADC1_CLK_ENABLE();
 
+#ifndef MODEL_S20
     /* ADC1 DMA Init */
     /* ADC1 Init */
     hdma_adc1.Instance                 = DMA1_Channel1;
@@ -49,6 +50,7 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef *hadc) {
     /* ADC1 interrupt Init */
     HAL_NVIC_SetPriority(ADC1_2_IRQn, 15, 0);
     HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
+#endif
   } else {
     __HAL_RCC_ADC2_CLK_ENABLE();
 

@@ -40,6 +40,9 @@ defined in linker script */
 	.weak	Reset_Handler
 	.type	Reset_Handler, %function
 Reset_Handler:
+#ifdef MODEL_S20
+  bl holdHeaterPinLowAtReset
+#endif
 
 /* Copy the data segment initializers from flash to SRAM */
   movs	r1, #0

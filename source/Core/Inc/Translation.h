@@ -131,6 +131,12 @@ struct TranslationIndexTable {
   uint16_t UnlockingKeysString;
   uint16_t WarningKeysLockedString;
   uint16_t WarningThermalRunaway;
+  uint16_t WarningS20TipSensor;
+  uint16_t WarningS20HandleSensor;
+  uint16_t WarningS20InputOvervoltage;
+  uint16_t WarningS20TipOvertemperature;
+  uint16_t WarningS20HeaterTimer;
+  uint16_t WarningS20CommandTimeout;
   uint16_t WarningTipShorted;
 
   uint16_t SettingsCalibrationWarning;

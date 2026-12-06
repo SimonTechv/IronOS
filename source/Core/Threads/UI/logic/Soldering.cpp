@@ -3,9 +3,48 @@
 #include "SolderingCommon.h"
 #include "ui_drawing.hpp"
 
+OperatingMode gui_thermalRunaway(const ButtonState buttons, guiContext *cxt) {
+  setHeaterTarget(0);
+  auto message = Tr->WarningThermalRunaway;
 #ifdef MODEL_S20
-#include "Setup.h"
+  switch (getHeaterFault()) {
+  case HeaterFault::TipSensor:
+    message = Tr->WarningS20TipSensor;
+    break;
+  case HeaterFault::HandleSensor:
+    message = Tr->WarningS20HandleSensor;
+    break;
+  case HeaterFault::InputOvervoltage:
+    message = Tr->WarningS20InputOvervoltage;
+    break;
+  case HeaterFault::TipOvertemperature:
+    message = Tr->WarningS20TipOvertemperature;
+    break;
+  case HeaterFault::HeaterTimer:
+    message = Tr->WarningS20HeaterTimer;
+    break;
+  case HeaterFault::CommandTimeout:
+    message = Tr->WarningS20CommandTimeout;
+    break;
+  default:
+    break;
+  }
 #endif
+  warnUser(translatedString(message), buttons);
+#ifdef MODEL_S20
+  if (getHeaterFault() == HeaterFault::TipOvertemperature) {
+    OLED::setCursor(0, 16);
+    OLED::printNumber(getHeaterFaultADC(), 4, FontStyle::SMALL);
+  }
+#endif
+  if (buttons == BUTTON_NONE) {
+    cxt->scratch_state.state1 = 1;
+  } else if (cxt->scratch_state.state1 && (buttons == BUTTON_B_SHORT || buttons == BUTTON_B_LONG || buttons == BUTTON_BOTH)) {
+    acknowledgeHeaterFault();
+    return OperatingMode::HomeScreen;
+  }
+  return OperatingMode::ThermalRunaway;
+}
 
 // State 1 = button locking  (0:unlocked+released, 1:unlocked, 2:locked, 3:locked+released)
 // State 2 = boost mode
@@ -111,45 +150,18 @@ OperatingMode gui_solderingMode(const ButtonState buttons, guiContext *cxt) {
    * --> Long hold double button to toggle key lock
    */
 
-#ifdef MODEL_S20
-  const uint8_t fault = getS20HeaterFault();
-  if (fault) {
-    currentTempTargetDegC = 0;
-    setBuzzer(false);
-    OLED::setCursor(0, 0);
-    OLED::print(SmallSymbolState, FontStyle::SMALL);
-    OLED::print(SmallSymbolSpace, FontStyle::SMALL);
-    OLED::printNumber(fault, 1, FontStyle::SMALL);
-    if (fault == 5) {
-      OLED::setCursor(96, 0);
-      OLED::printNumber(getS20HeaterFaultADC(), 4, FontStyle::SMALL);
-    }
-    if (buttons == BUTTON_B_SHORT || buttons == BUTTON_B_LONG || buttons == BUTTON_BOTH) {
-      return OperatingMode::HomeScreen;
-    }
-    return OperatingMode::Soldering;
-  }
-
-  const OperatingMode nextMode = handleSolderingButtons(buttons, cxt);
-  if (nextMode != OperatingMode::Soldering) {
-    currentTempTargetDegC = 0;
-    return nextMode;
-  }
-  refreshS20HeatCommand();
-#endif
-
   // Update the setpoints for the temperature
   if (cxt->scratch_state.state2) {
     if (getSettingValue(SettingsOptions::TemperatureInF)) {
-      currentTempTargetDegC = TipThermoModel::convertFtoC(getSettingValue(SettingsOptions::BoostTemp));
+      setHeaterTarget(TipThermoModel::convertFtoC(getSettingValue(SettingsOptions::BoostTemp)));
     } else {
-      currentTempTargetDegC = (getSettingValue(SettingsOptions::BoostTemp));
+      setHeaterTarget((getSettingValue(SettingsOptions::BoostTemp)));
     }
   } else {
     if (getSettingValue(SettingsOptions::TemperatureInF)) {
-      currentTempTargetDegC = TipThermoModel::convertFtoC(getSettingValue(SettingsOptions::SolderingTemp));
+      setHeaterTarget(TipThermoModel::convertFtoC(getSettingValue(SettingsOptions::SolderingTemp)));
     } else {
-      currentTempTargetDegC = (getSettingValue(SettingsOptions::SolderingTemp));
+      setHeaterTarget((getSettingValue(SettingsOptions::SolderingTemp)));
     }
   }
 
@@ -177,10 +189,6 @@ OperatingMode gui_solderingMode(const ButtonState buttons, guiContext *cxt) {
     ui_draw_soldering_basic_status(cxt->scratch_state.state2);
   }
 
-
-#ifdef MODEL_S20
-  return OperatingMode::Soldering;
-#else
   const bool detailedView = getSettingValue(SettingsOptions::DetailedIDLE) && getSettingValue(SettingsOptions::DetailedSoldering);
   // Check if we should bail due to undervoltage for example
   if (checkExitSoldering()) {
@@ -189,24 +197,27 @@ OperatingMode gui_solderingMode(const ButtonState buttons, guiContext *cxt) {
     return OperatingMode::HomeScreen;
   }
 #ifdef NO_SLEEP_MODE
-
   if (shouldShutdown()) {
     // shutdown
-    currentTempTargetDegC = 0;
+    setHeaterTarget(0);
+    setBuzzer(false);
     cxt->transitionMode   = detailedView ? TransitionAnimation::None : TransitionAnimation::Right;
     return OperatingMode::HomeScreen;
   }
-#endif
+#else
   if (shouldBeSleeping()) {
     return OperatingMode::Sleeping;
   }
+#endif
 
   if (heaterThermalRunawayCounter > 8) {
-    currentTempTargetDegC       = 0; // heater control off
-    heaterThermalRunawayCounter = 0;
+    setHeaterTarget(0); // heater control off
     cxt->transitionMode         = TransitionAnimation::Right;
     return OperatingMode::ThermalRunaway;
   }
-  return handleSolderingButtons(buttons, cxt);
-#endif
+  const OperatingMode nextMode = handleSolderingButtons(buttons, cxt);
+  if (nextMode != OperatingMode::Soldering) {
+    setHeaterTarget(0);
+  }
+  return nextMode;
 }

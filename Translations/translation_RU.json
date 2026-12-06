@@ -30,6 +30,24 @@
     "WarningThermalRunaway": {
       "message": "Неуправляемый\nразогрев"
     },
+    "WarningS20TipSensor": {
+      "message": "Датчик жала"
+    },
+    "WarningS20HandleSensor": {
+      "message": "Датчик ручки"
+    },
+    "WarningS20InputOvervoltage": {
+      "message": "Напряжение"
+    },
+    "WarningS20TipOvertemperature": {
+      "message": "Перегрев жала"
+    },
+    "WarningS20HeaterTimer": {
+      "message": "Таймер нагрева"
+    },
+    "WarningS20CommandTimeout": {
+      "message": "Нет команды"
+    },
     "WarningTipShorted": {
       "message": "!КЗ на жале!"
     },

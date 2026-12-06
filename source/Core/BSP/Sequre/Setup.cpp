@@ -33,150 +33,131 @@ static void MX_TIM2_Init(void); // ADC Scheduling
 static void MX_DMA_Init(void);
 static void MX_GPIO_Init(void);
 static void MX_ADC2_Init(void);
-#ifdef SEQURE_UI_ONLY
+#ifdef MODEL_S20
 static bool s20ADCReady;
 
-static bool waitForADC(volatile uint32_t &reg, uint32_t mask, bool set) {
-  const uint32_t start = HAL_GetTick();
-  while (bool(reg & mask) != set) {
-    if (HAL_GetTick() - start >= 5) {
-      return false;
-    }
-  }
-  return true;
-}
-
-static void initS20RawADC() {
-  // The stock S20 app samples ADC1 channels 0, 2, 4 and 5.
-  // Use software-triggered single conversions without starting a heater timer.
+static void initS20ADC() {
   __HAL_RCC_ADC_CONFIG(RCC_ADCPCLK2_DIV8);
   __HAL_RCC_ADC1_CLK_ENABLE();
   __HAL_RCC_ADC1_FORCE_RESET();
   __HAL_RCC_ADC1_RELEASE_RESET();
-  ADC1->SMPR2 = (7u << 0) | (7u << 6) | (7u << 12) | (7u << 15);
-  ADC1->CR2   = ADC_CR2_ADON | ADC_SOFTWARE_START;
-  HAL_Delay(1);
-  ADC1->CR2 |= ADC_CR2_RSTCAL;
-  if (!waitForADC(ADC1->CR2, ADC_CR2_RSTCAL, false)) {
-    return;
-  }
-  ADC1->CR2 |= ADC_CR2_CAL;
-  s20ADCReady = waitForADC(ADC1->CR2, ADC_CR2_CAL, false);
+
+  hadc1.Instance = ADC1;
+  hadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;
+  hadc1.Init.ContinuousConvMode = DISABLE;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+  hadc1.Init.NbrOfConversion = 1;
+  s20ADCReady = HAL_ADC_Init(&hadc1) == HAL_OK && HAL_ADCEx_Calibration_Start(&hadc1) == HAL_OK;
 }
 
-static constexpr uint8_t s20ADCChannels[] = {0, 2, 4, 5};
-static volatile uint16_t s20ADCInputs[] = {UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX};
+static volatile uint16_t s20TipADC = UINT16_MAX;
+static volatile uint16_t s20VoltageADC = UINT16_MAX;
+static volatile uint16_t s20HandleADC = UINT16_MAX;
 
 static uint16_t sampleS20ADC(uint8_t channel) {
-  if (!s20ADCReady) {
+  ADC_ChannelConfTypeDef config = {channel, ADC_REGULAR_RANK_1, ADC_SAMPLETIME_239CYCLES_5};
+  if (!s20ADCReady || HAL_ADC_ConfigChannel(&hadc1, &config) != HAL_OK || HAL_ADC_Start(&hadc1) != HAL_OK) {
     return UINT16_MAX;
   }
-  ADC1->SQR3 = channel;
-  ADC1->SR   = 0;
-  ADC1->CR2 |= ADC_CR2_EXTTRIG | ADC_CR2_SWSTART;
-  if (!waitForADC(ADC1->SR, ADC_SR_EOC, true)) {
+  if (HAL_ADC_PollForConversion(&hadc1, 4) != HAL_OK) {
+    HAL_ADC_Stop(&hadc1);
     return UINT16_MAX;
   }
-  return ADC1->DR;
-}
-extern "C" void sampleS20Inputs() {
-  // Use the middle of three back-to-back tip samples to reject a single ADC spike.
-  const uint16_t a = sampleS20ADC(0);
-  const uint16_t b = sampleS20ADC(0);
-  const uint16_t c = sampleS20ADC(0);
-  if (a == UINT16_MAX || b == UINT16_MAX || c == UINT16_MAX) {
-    s20ADCInputs[0] = UINT16_MAX;
-  } else {
-    const uint16_t low = a < b ? a : b;
-    const uint16_t high = a > b ? a : b;
-    s20ADCInputs[0] = c < low ? low : (c > high ? high : c);
-  }
-  for (unsigned i = 1; i < sizeof(s20ADCChannels); ++i) {
-    s20ADCInputs[i] = sampleS20ADC(s20ADCChannels[i]);
-  }
+  return HAL_ADC_GetValue(&hadc1);
 }
 
-extern "C" uint16_t readS20RawADC(uint8_t channel) {
-  for (unsigned i = 0; i < sizeof(s20ADCChannels); ++i) {
-    if (channel == s20ADCChannels[i]) {
-      return s20ADCInputs[i];
+static void sampleS20Inputs() {
+  // Keep the original three adjacent tip conversions in the heater-off window.
+  history<uint16_t, 3> filter = {};
+  s20TipADC = UINT16_MAX;
+  for (unsigned i = 0; i < filter.size; ++i) {
+    const uint16_t tip = sampleS20ADC(TIP_TEMP_ADC1_CHANNEL);
+    if (tip == UINT16_MAX) {
+      break;
+    }
+    filter.update(tip * S20_ADC_OVERSAMPLE_SCALE);
+    if (i + 1 == filter.size) {
+      s20TipADC = filter.average();
     }
   }
-  return UINT16_MAX;
+  s20VoltageADC = sampleS20ADC(VIN_ADC1_CHANNEL);
+  s20HandleADC = sampleS20ADC(TMP36_ADC1_CHANNEL);
 }
 
-extern "C" int16_t readS20HandleTemperatureX10() {
-  // S20 stock V1.09.2 PA5 path: 10 kOhm pull-up and NTC to ground.
-  // Resistance in Ohms at 0, 5, ... 100 C from the stock NTC curve.
-  static constexpr uint16_t resistanceByTemp[] = {
-      28130, 22580, 18250, 14840, 12150, 10000, 8280, 6890, 5770, 4850, 4100, 3480, 2960, 2540, 2180, 1880, 1630, 1420, 1240, 1080, 857,
-  };
-  const uint16_t adc = readS20RawADC(5);
-  if (adc == 0 || adc >= 4095) {
-    return INT16_MIN;
-  }
-  const uint32_t resistance = (10000u * adc) / (4096u - adc);
-  constexpr unsigned last = sizeof(resistanceByTemp) / sizeof(resistanceByTemp[0]) - 1;
-  if (resistance > resistanceByTemp[0] || resistance < resistanceByTemp[last]) {
-    return INT16_MIN;
-  }
-  unsigned i = 1;
-  while (resistance < resistanceByTemp[i]) {
-    ++i;
-  }
-  const uint16_t upper = resistanceByTemp[i - 1];
-  const uint16_t lower = resistanceByTemp[i];
-  return (i - 1) * 50 + (50u * (upper - resistance)) / (upper - lower);
-}
+static bool s20HeaterReady;
 
 static void initS20Heater() {
-  GPIO_InitTypeDef gpio = {PWM_Out_Pin, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL, GPIO_SPEED_FREQ_LOW};
+  GPIO_InitTypeDef pin = {PWM_Out_Pin, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL, GPIO_SPEED_FREQ_LOW};
   HAL_GPIO_WritePin(PWM_Out_GPIO_Port, PWM_Out_Pin, GPIO_PIN_RESET);
-  HAL_GPIO_Init(PWM_Out_GPIO_Port, &gpio);
+  HAL_GPIO_Init(PWM_Out_GPIO_Port, &pin);
 
   __HAL_AFIO_REMAP_TIM4_DISABLE();
   __HAL_RCC_TIM4_CLK_ENABLE();
   __HAL_RCC_TIM4_FORCE_RESET();
   __HAL_RCC_TIM4_RELEASE_RESET();
-  // Sequre clocks TIM4 at 8 MHz (APB1 is 64 MHz / 16, and the timer doubles it).
-  TIM4->PSC = 79;
-  TIM4->ARR = 99;
-  TIM4->CCR3 = 100; // Start inactive at CNT = 0
-  TIM4->CCMR2 = TIM_CCMR2_OC3M; // PWM mode 2 starts and ends inactive
-  TIM4->EGR = TIM_EGR_UG;
-  TIM4->CR1 = TIM_CR1_OPM;
-  TIM4->CCER = TIM_CCER_CC3E;
+  htim4.Instance = TIM4;
+  htim4.Init.Prescaler = (HAL_RCC_GetPCLK1Freq() * 2 / S20_HEATER_TIMER_HZ) - 1;
+  htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim4.Init.Period = S20_HEATER_TIMER_TICKS_PER_MS * S20_HEATER_START_DELAY_MS - 1;
+  htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+
+  TIM_OC_InitTypeDef channel = {};
+  channel.OCMode = TIM_OCMODE_PWM2;
+  channel.OCPolarity = TIM_OCPOLARITY_HIGH;
+  channel.Pulse = S20_HEATER_TIMER_TICKS_PER_MS * S20_HEATER_START_DELAY_MS;
+  if (HAL_TIM_PWM_Init(&htim4) != HAL_OK || HAL_TIM_PWM_ConfigChannel(&htim4, &channel, PWM_Out_CHANNEL) != HAL_OK) {
+    return;
+  }
+
+  // HAL One Pulse supports channels 1 and 2. For CH3, use PWM2 with OPM:
+  // update resets CNT to zero and stops the counter with CNT < CCR3 (output low).
+  SET_BIT(TIM4->CR1, TIM_CR1_OPM);
+  __HAL_TIM_URS_ENABLE(&htim4); // Software updates reset the counter without arming the IRQ.
+  TIM_CCxChannelCmd(TIM4, PWM_Out_CHANNEL, TIM_CCx_ENABLE);
+  __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE);
+  __HAL_TIM_ENABLE_IT(&htim4, TIM_IT_UPDATE);
+  HAL_NVIC_SetPriority(TIM4_IRQn, 15, 0);
+  HAL_NVIC_EnableIRQ(TIM4_IRQn);
+  pin.Mode = GPIO_MODE_AF_PP;
+  HAL_GPIO_Init(PWM_Out_GPIO_Port, &pin);
+  s20HeaterReady = true;
 }
 
-extern "C" bool pulseS20Heater(uint8_t milliseconds) {
-  if (milliseconds == 0 || milliseconds > S20_MAX_PULSE_MS || (TIM4->CR1 & TIM_CR1_CEN)) {
+extern "C" bool startS20HeaterPulse(uint8_t milliseconds) {
+  if (!s20HeaterReady || (TIM4->CR1 & TIM_CR1_CEN)) {
     return false;
   }
-  TIM4->ARR = 99 + 100u * milliseconds; // 1 ms inactive, then the requested on-time
-  TIM4->EGR = TIM_EGR_UG;
-  GPIO_InitTypeDef pin = {PWM_Out_Pin, GPIO_MODE_AF_PP, GPIO_NOPULL, GPIO_SPEED_FREQ_LOW};
-  HAL_GPIO_Init(PWM_Out_GPIO_Port, &pin);
-  TIM4->CR1 |= TIM_CR1_CEN;
-  osDelay(milliseconds + 5);
-  pin.Mode = GPIO_MODE_OUTPUT_PP;
-  HAL_GPIO_Init(PWM_Out_GPIO_Port, &pin);
-  const bool finished = !(TIM4->CR1 & TIM_CR1_CEN);
-  TIM4->CR1 = TIM_CR1_OPM;
-  return finished;
+  __HAL_TIM_SET_AUTORELOAD(&htim4, (milliseconds + S20_HEATER_START_DELAY_MS) * S20_HEATER_TIMER_TICKS_PER_MS - 1);
+  TIM4->EGR = TIM_EGR_UG; // Reset CNT and the prescaler; PWM2 is low at CNT = 0.
+  __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE);
+  __HAL_TIM_ENABLE(&htim4);
+  return true;
 }
+
+extern "C" void stopS20HeaterPulse() {
+  CLEAR_BIT(TIM4->CR1, TIM_CR1_CEN);
+  TIM4->EGR = TIM_EGR_UG; // Reset CNT and the prescaler; PWM2 is low at CNT = 0.
+  __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE);
+}
+
 #endif
 
 void Setup_HAL() {
   __HAL_RCC_I2C1_CLK_DISABLE();
   __HAL_RCC_GPIOD_CLK_DISABLE();
   __HAL_RCC_GPIOA_CLK_DISABLE();
+#ifndef MODEL_S20
   __HAL_RCC_GPIOB_CLK_DISABLE();
+#endif
   SystemClock_Config();
 
   // These are not shared so no harm enabling
   __HAL_AFIO_REMAP_SWJ_NOJTAG();
   MX_GPIO_Init();
-#ifndef SEQURE_UI_ONLY
+#ifndef MODEL_S20
   MX_DMA_Init();
   MX_ADC1_Init();
   MX_ADC2_Init();
@@ -193,7 +174,8 @@ void Setup_HAL() {
   MX_TIM3_Init();
   MX_IWDG_Init();
   initS20Heater();
-  initS20RawADC();
+  initS20ADC();
+  MX_TIM2_Init();
 #endif
 
 // Setup movement pin
@@ -210,7 +192,9 @@ void Setup_HAL() {
 }
 
 uint16_t getADCHandleTemp(uint8_t sample) {
-#ifdef TMP36_ADC1_CHANNEL
+#ifdef MODEL_S20
+  return s20HandleADC;
+#elif defined(TMP36_ADC1_CHANNEL)
   static history<uint16_t, ADC_FILTER_LEN> filter = {{0}, 0, 0};
   if (sample) {
     uint32_t sum = 0;
@@ -254,6 +238,9 @@ void calibrateMCUTemperature(int16_t handleTemperatureC) { mcuTempOffsetC = hand
 int16_t getMCUTemperatureC(void) { return mcuTemperatureUncalibratedC() + mcuTempOffsetC; }
 
 uint16_t getADCVin(uint8_t sample) {
+#ifdef MODEL_S20
+  return s20VoltageADC;
+#else
   static history<uint16_t, ADC_FILTER_LEN> filter = {{0}, 0, 0};
   if (sample) {
     uint16_t latestADC = 0;
@@ -266,8 +253,16 @@ uint16_t getADCVin(uint8_t sample) {
     filter.update(latestADC);
   }
   return filter.average();
+#endif
 }
-#ifdef TIP2_TEMP_ADC1_CHANNEL
+#ifdef MODEL_S20
+uint16_t getTipRawTemp(uint8_t sample) {
+  if (sample) {
+    sampleS20Inputs();
+  }
+  return s20TipADC;
+}
+#elif defined(TIP2_TEMP_ADC1_CHANNEL)
 // Both sets of contacts are read every cycle, an empty one reads close to full scale.
 // A T12 tip also touches the TS/SI contacts, so T12 takes priority and we only switch to TS/SI while idle.
 // If a tip is detected in both sets of contacts, it is likely a short and we mask output and dont allow drive until the short is removed.
@@ -606,6 +601,20 @@ static void MX_TIM3_Init(void) {
 }
 
 static void MX_TIM2_Init(void) {
+#ifdef MODEL_S20
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = HAL_RCC_GetPCLK1Freq() * 2 / S20_HEATER_TIMER_HZ - 1;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = S20_HEAT_PERIOD_MS * S20_HEATER_TIMER_TICKS_PER_MS - 1;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim2) == HAL_OK) {
+    __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_UPDATE);
+    HAL_NVIC_SetPriority(TIM2_IRQn, 15, 0);
+    HAL_NVIC_EnableIRQ(TIM2_IRQn);
+    HAL_TIM_Base_Start_IT(&htim2);
+  }
+#else
   /*
    * We use the channel 1 to trigger the ADC at end of PWM period
    * And we use the channel 4 as the PWM modulation source using Interrupts
@@ -667,6 +676,7 @@ static void MX_TIM2_Init(void) {
 
   HAL_NVIC_SetPriority(TIM2_IRQn, 15, 0);
   HAL_NVIC_EnableIRQ(TIM2_IRQn);
+#endif
 }
 /**
  * Enable DMA controller clock
@@ -718,6 +728,9 @@ static void MX_GPIO_Init(void) {
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
   GPIO_InitStruct.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7 | GPIO_PIN_8 | GPIO_PIN_9 | GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12 |
                         GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15;
+#ifdef MODEL_S20
+  GPIO_InitStruct.Pin &= ~PWM_Out_Pin; // Preserve the low output set by the reset handler.
+#endif
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /*Configure GPIO pins : KEY_B_Pin KEY_A_Pin */

@@ -41,14 +41,8 @@ int main(void) {
   resetWatchdog();
   // Testing for which accelerometer is mounted
   settingsWereReset = loadSettings();
-#ifdef SEQURE_UI_ONLY
-  // S20 can also run on hardware whose flash-size register does not report 128 KiB.
-  settingsWereReset = false;
-#endif
 
-#ifndef SEQURE_UI_ONLY
   setTipX10Watts(0); // force tip off
-#endif
 
   resetWatchdog();
   /* Create the thread(s) */
@@ -62,7 +56,7 @@ int main(void) {
   POWTaskHandle = osThreadCreate(osThread(POWTask), NULL);
 
   /* definition and creation of MOVTask - Accelerometer management */
-#ifndef SEQURE_UI_ONLY
+#ifndef NO_ACCEL
   osThreadStaticDef(MOVTask, startMOVTask, osPriorityNormal, 0, MOVTaskStackSize, MOVTaskBuffer, &MOVTaskControlBlock);
   MOVTaskHandle = osThreadCreate(osThread(MOVTask), NULL);
 #else

@@ -23,7 +23,7 @@ OperatingMode handleHomeButtons(const ButtonState buttons, guiContext *cxt) {
     return OperatingMode::DebugMenuReadout;
     break;
   case BUTTON_F_LONG:
-#ifdef PROFILE_SUPPORT
+#if defined(PROFILE_SUPPORT) && !defined(NO_PROFILE_MODE)
     if (!isTipDisconnected()) {
       cxt->transitionMode = TransitionAnimation::Left;
       return OperatingMode::SolderingProfile;
@@ -36,16 +36,11 @@ OperatingMode handleHomeButtons(const ButtonState buttons, guiContext *cxt) {
 #endif
     break;
   case BUTTON_F_SHORT:
-#ifdef SEQURE_UI_ONLY
-    cxt->transitionMode = TransitionAnimation::None;
-    return OperatingMode::Soldering;
-#else
     if (!isTipDisconnected()) {
       bool detailedView   = getSettingValue(SettingsOptions::DetailedIDLE) && getSettingValue(SettingsOptions::DetailedSoldering);
       cxt->transitionMode = detailedView ? TransitionAnimation::None : TransitionAnimation::Left;
       return OperatingMode::Soldering;
     }
-#endif
     break;
   case BUTTON_B_SHORT:
     cxt->transitionMode = TransitionAnimation::Right;
@@ -59,7 +54,7 @@ OperatingMode handleHomeButtons(const ButtonState buttons, guiContext *cxt) {
 
 OperatingMode drawHomeScreen(const ButtonState buttons, guiContext *cxt) {
 
-  currentTempTargetDegC = 0; // ensure tip is off
+  setHeaterTarget(0); // ensure tip is off
   getInputVoltageX10(getSettingValue(SettingsOptions::VoltageDiv), 0);
   uint32_t tipTemp = TipThermoModel::getTipInC();
 

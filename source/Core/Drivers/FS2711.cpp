@@ -19,7 +19,7 @@
 #error Max PD Voltage must be defined
 #endif
 
-extern int32_t powerSupplyWattageLimit;
+extern volatile int32_t powerSupplyWattageLimit;
 
 #ifdef FS2711_CHECK_BOTH_I2C_BUSES
 // Two hardware revisions per model: the FS2711 sits either on bus 1 (shared with the OLED) or, on the
@@ -179,7 +179,7 @@ bool FS2711::open_pps(uint8_t pdoid, uint16_t volt, uint16_t max_curr) {
   state.source_voltage    = volt;
   state.source_current    = max_curr;
   state.req_pdo_num       = pdoid;
-  powerSupplyWattageLimit = ((volt * max_curr) / 1000000) - 2;
+  powerSupplyWattageLimit = (((volt * max_curr) / 1000000) - 2) * 10;
   return true;
 }
 
@@ -203,7 +203,7 @@ bool FS2711::open_pd(uint8_t pdoid) {
   state.source_current = state.pdo_max_curr[pdoid];
   state.req_pdo_num    = pdoid;
 
-  powerSupplyWattageLimit = ((state.source_voltage * state.source_current) / 1000000) - 2;
+  powerSupplyWattageLimit = (((state.source_voltage * state.source_current) / 1000000) - 2) * 10;
   return true;
 }
 

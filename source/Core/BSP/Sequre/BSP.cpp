@@ -9,6 +9,7 @@
 #include "Settings.h"
 #include "Setup.h"
 #include "TipThermoModel.h"
+#include "Utils.hpp"
 #include "configuration.h"
 #include "history.hpp"
 #include "main.hpp"
@@ -16,17 +17,32 @@
 
 volatile uint16_t    PWMSafetyTimer   = 0;
 volatile uint8_t     pendingPWM       = 0;
+#ifdef MODEL_S20
+const uint16_t powerPWM = 252;
+uint16_t totalPWM = powerPWM * S20_HEAT_PERIOD_MS / S20_MAX_PULSE_MS;
+#else
 const uint16_t       powerPWM         = 255;
 static const uint8_t holdoffTicks     = 15; // delay of 8 ish ms
 static const uint8_t tempMeasureTicks = 15;
 
 uint16_t totalPWM = powerPWM + tempMeasureTicks + holdoffTicks; // htim2.Init.Period, the full PWM cycle
+#endif
 
 void resetWatchdog() { HAL_IWDG_Refresh(&hiwdg); }
 
 #ifdef BUZZER_Pin
 static volatile uint16_t buzzerTogglesLeft = 0; // Tone stops by itself when this runs out
 #endif
+#ifdef MODEL_S20
+// Stock S20 V1.09.2 NTC curve. Negative resistance in ohms, then temperature in tenths of a degree C.
+// Negate the resistance so the input domain is ascending for InterpolateLookupTable.
+static constexpr int32_t NTCHandleLookup[] = {
+    -28130, 0, -22580, 50, -18250, 100, -14840, 150, -12150, 200, -10000, 250,
+    -8280, 300, -6890, 350, -5770, 400, -4850, 450, -4100, 500, -3480, 550,
+    -2960, 600, -2540, 650, -2180, 700, -1880, 750, -1630, 800, -1420, 850,
+    -1240, 900, -1080, 950, -857, 1000,
+};
+#else
 // Lookup table for the NTC
 // We dont know exact specs, but it loooks to be roughly a 10K B=4000 NTC
 // Stored as ADCReading,Temp in degC
@@ -69,11 +85,21 @@ static const uint16_t NTCHandleLookup[] = {
     3065,  76, //
     2715,  80, //
 };
+#endif
 
 int16_t getHandleTemperature(uint8_t sample) {
-#ifdef SEQURE_UI_ONLY
-  const int16_t temp = readS20HandleTemperatureX10();
-  return temp == INT16_MIN ? 0 : temp;
+#ifdef MODEL_S20
+  const uint16_t adc = getADCHandleTemp(sample);
+  if (adc == 0 || adc >= 4095) {
+    return INVALID_HANDLE_TEMPERATURE;
+  }
+  // 10 kOhm pull-up from 3.3 V to PA5, NTC from PA5 to ground.
+  const int32_t resistance = -static_cast<int32_t>(10000u * adc / (4096u - adc));
+  constexpr unsigned count = sizeof(NTCHandleLookup) / sizeof(NTCHandleLookup[0]) / 2;
+  if (resistance < NTCHandleLookup[0] || resistance > NTCHandleLookup[2 * (count - 1)]) {
+    return INVALID_HANDLE_TEMPERATURE;
+  }
+  return Utils::InterpolateLookupTable(NTCHandleLookup, count, resistance);
 #elif defined(TMP36_ADC1_CHANNEL)
   int32_t result = getADCHandleTemp(sample);
   // S60 uses 10k NTC resistor
@@ -90,9 +116,9 @@ int16_t getHandleTemperature(uint8_t sample) {
 }
 
 uint16_t getInputVoltageX10(uint16_t divisor, uint8_t sample) {
-#ifdef SEQURE_UI_ONLY
+#ifdef MODEL_S20
   // Stock V1.09.2 uses PA4 with a 0.11765 divider and a 3.3 V ADC reference.
-  const uint16_t adc = readS20RawADC(4);
+  const uint16_t adc = getADCVin(sample);
   if (adc > 4095) {
     return 0;
   }
@@ -110,6 +136,7 @@ uint16_t getInputVoltageX10(uint16_t divisor, uint8_t sample) {
 #endif
 }
 
+#ifndef MODEL_S20
 static void switchToFastPWM(void) {
   // 20Hz
   totalPWM             = powerPWM + tempMeasureTicks + holdoffTicks;
@@ -118,6 +145,7 @@ static void switchToFastPWM(void) {
   htim2.Instance->CCR4 = powerPWM;
   htim2.Instance->PSC  = 1500;
 }
+#endif
 
 #ifdef TIP_CURRENT_LIMIT_CHOP
 /*
@@ -301,10 +329,58 @@ uint16_t getTipChopDutyX256() {
 }
 #endif /* TIP_CURRENT_LIMIT_CHOP */
 
+#ifdef MODEL_S20
+static uint8_t heaterPulseMilliseconds;
+uint8_t getHeaterPulseMilliseconds() { return heaterPulseMilliseconds; }
+#endif
+
 void setTipPWM(const uint8_t pulse, const bool shouldUseFastModePWM) {
   (void)shouldUseFastModePWM;
-#ifdef SEQURE_UI_ONLY
-  (void)pulse;
+#ifdef MODEL_S20
+  if (pulse == 0) {
+    // Also called from main before FreeRTOS starts.
+    const uint32_t irqMask = __get_PRIMASK();
+    __disable_irq();
+    stopS20HeaterPulse();
+    PWMSafetyTimer = 0;
+    heaterPulseMilliseconds = 0;
+    __set_PRIMASK(irqMask);
+    return;
+  }
+
+  taskENTER_CRITICAL();
+  heaterPulseMilliseconds = 0;
+  if (PWMSafetyTimer == 0) {
+    uint8_t milliseconds = pulse * S20_MAX_PULSE_MS / powerPWM;
+    // The generic x10 W conversion rounds. Bound pulse energy with the measured
+    // rail before asserting the gate, so rounding cannot exceed a configured cap.
+    const uint32_t stockVin = getInputVoltageX10(VOLTAGE_DIV, 0);
+    const uint32_t calibratedVin = getInputVoltageX10(getSettingValue(SettingsOptions::VoltageDiv), 0);
+    const uint32_t vin = stockVin > calibratedVin ? stockVin : calibratedVin;
+    uint32_t limitX10 = HARDWARE_MAX_WATTAGE_X10;
+    const int32_t supplyLimit = powerSupplyWattageLimit;
+    if (supplyLimit > 0 && static_cast<uint32_t>(supplyLimit) < limitX10) {
+      limitX10 = supplyLimit;
+    }
+    const uint32_t userLimit = getSettingValue(SettingsOptions::PowerLimit) * 10;
+    if (userLimit && userLimit < limitX10) {
+      limitX10 = userLimit;
+    }
+    const uint32_t maxEnergy = limitX10 * S20_HEAT_PERIOD_MS * TIP_RESISTANCE;
+    if (milliseconds * vin * vin > maxEnergy) {
+      milliseconds = maxEnergy / (vin * vin);
+    }
+    if (milliseconds && startS20HeaterPulse(milliseconds)) {
+      PWMSafetyTimer = 1; // One authorized pulse; the ISR retires it, and never starts another.
+      heaterPulseMilliseconds = milliseconds;
+      // Discard any sample notification queued during this control pass. The next
+      // TIM2 update must be a full period after this pulse starts.
+      ulTaskNotifyTake(pdTRUE, 0);
+      __HAL_TIM_SET_COUNTER(&htim2, 0);
+      __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_UPDATE);
+    }
+  }
+  taskEXIT_CRITICAL();
 #else
   PWMSafetyTimer = 20; // This is decremented in the handler for PWM so that the tip pwm is
                        // disabled if the PID task is not scheduled often enough.
@@ -336,6 +412,22 @@ static inline void setTipDriveDuty(uint16_t duty) {
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
   // Period has elapsed
+#ifdef MODEL_S20
+  if (htim->Instance == TIM4) {
+    if (PWMSafetyTimer) {
+      --PWMSafetyTimer;
+    }
+    return;
+  }
+  if (htim->Instance == TIM2) {
+    if (pidTaskNotification) {
+      BaseType_t wake = pdFALSE;
+      vTaskNotifyGiveFromISR(pidTaskNotification, &wake);
+      portYIELD_FROM_ISR(wake);
+    }
+    return;
+  }
+#else
   if (htim->Instance == TIM2) {
     // we want to turn on the output again
     if (PWMSafetyTimer) {
@@ -357,7 +449,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
 #endif
       setTipDriveDuty(duty);
     }
-  } else if (htim->Instance == TIM1) {
+  }
+#endif
+  if (htim->Instance == TIM1) {
     // STM uses this for internal functions as a counter for timeouts
     HAL_IncTick();
   }
@@ -377,12 +471,14 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
 
 void HAL_TIM_PWM_PulseFinishedCallback(TIM_HandleTypeDef *htim) {
   // End of the drive window: output off while the ADC samples the tip
+#ifndef MODEL_S20
   if (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_4) {
     htim4.Instance->PWM_Out_CCR = 0;
 #ifdef PWM2_Out_CHANNEL
     htim4.Instance->PWM2_Out_CCR = 0;
 #endif
   }
+#endif
 }
 
 uint8_t getButtonA() { return HAL_GPIO_ReadPin(KEY_A_GPIO_Port, KEY_A_Pin) == GPIO_PIN_RESET ? 1 : 0; }
@@ -489,7 +585,7 @@ void setStatusLED(const enum StatusLED state) {}
 #endif /* STATUS_LED_COUNT */
 
 void BSPInit(void) {
-#ifndef SEQURE_UI_ONLY
+#ifndef MODEL_S20
   switchToFastPWM();
 #endif
 #ifdef STATUS_LED_COUNT
@@ -503,7 +599,7 @@ void delay_ms(uint16_t count) { HAL_Delay(count); }
 
 bool isTipDisconnected() {
 #ifdef MODEL_S20
-  return readS20RawADC(0) >= 4000;
+  return getTipRawTemp(0) >= S20_TIP_OPEN_ADC * S20_ADC_OVERSAMPLE_SCALE;
 #else
 
   uint16_t tipDisconnectedThres = TipThermoModel::getTipMaxInC() - 5;
@@ -513,6 +609,9 @@ bool isTipDisconnected() {
 }
 
 uint8_t preStartChecks() {
+#ifdef MODEL_S20
+  return 1; // TIM4 one-shot timing does not depend on the selected PDO.
+#else
 #if POW_PD_EXT == 1
   if (!hub238_has_run_selection() && (xTaskGetTickCount() < TICKS_SECOND * 5)) {
     return 0;
@@ -546,6 +645,7 @@ uint8_t preStartChecks() {
 #endif
 
   return 1; // We are done now
+#endif
 }
 uint64_t getDeviceID() {
   //
@@ -587,8 +687,10 @@ bool isTipShorted() { return false; }
 #endif
 uint8_t preStartChecksDone() { return 1; }
 
+#ifndef MODEL_S20
 uint16_t getTipThermalMass() { return TIP_THERMAL_MASS; }
 uint16_t getTipInertia() { return TIP_THERMAL_INERTIA; }
+#endif
 
 void setBuzzer(bool on) {
 #ifdef BUZZER_Pin
@@ -609,7 +711,7 @@ void setBuzzer(bool on) {
 }
 
 void showBootLogo(void) {
-#ifndef SEQURE_UI_ONLY
+#ifndef NO_BOOT_LOGO
   BootLogo::handleShowingLogo((uint8_t *)FLASH_LOGOADDR);
 #endif
 }

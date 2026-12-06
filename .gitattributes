@@ -1,2 +1,10 @@
 # Ignore all differences in line endings
 *        -crlf
+
+# Keep the refactored Sequre files and Makefiles in LF.
+/Makefile text eol=lf
+/source/Makefile text eol=lf
+/source/Core/Threads/PIDThread.cpp text eol=lf
+/source/Core/BSP/Sequre/BSP.cpp text eol=lf
+/source/Core/BSP/Sequre/Setup.h text eol=lf
+/source/Core/BSP/Sequre/Pins.h text eol=lf

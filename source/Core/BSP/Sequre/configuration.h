@@ -130,28 +130,55 @@
 #define MAX_TEMP_C         500
 #define MAX_TEMP_F         932
 #define S20_HEAT_PERIOD_MS 40
+#define S20_HEATER_START_DELAY_MS 1
+#define S20_HEATER_TIMER_HZ 100000
+#define S20_HEATER_TIMER_TICKS_PER_MS (S20_HEATER_TIMER_HZ / 1000)
+#define S20_COLD_TIP_ADC 115 // Midpoint of 113 and 117 measured cold on this board.
+#define S20_ADC_OVERSAMPLE_SCALE (ADC_MAX_READING / 4096)
+#define S20_TIP_MIN_ADC 25
+#define S20_TIP_OPEN_ADC 4000
+#define S20_TIP_DELTA_C_NUMERATOR 55
+#define S20_TIP_DELTA_C_DENOMINATOR 393
+#define S20_HANDLE_CUTOFF_X10 800
+#define S20_MINIMUM_RISE_ENERGY_MJ 8000
+#define S20_HEATER_KP_MW_PER_C 190
+#define S20_HEATER_KI_MW_PER_C_SECOND 25
+#define S20_TIP_OVERTEMP_MARGIN_C 20
 // Leave time for the one-shot to turn off and the tip amplifier to settle.
 #define S20_MAX_PULSE_MS   (S20_HEAT_PERIOD_MS - 5)
-#define CANT_DIRECT_READ_SETTINGS
-#define SEQURE_UI_ONLY
-#define NO_ACCEL 1 // Motion sensor support is outside this bring-up build
+#define SETTINGS_FLASH_CAPACITY_CHECK
+#define NO_SLEEP_MODE
+#define NO_PROFILE_MODE
+#define NO_BOOT_LOGO
+#define TIP_ADC_PID_OWNED
+#define NO_ACCEL
 #define VOLTAGE_DIV        460 // Default divider scaler
-#define CALIBRATION_OFFSET 200 // Default adc offset in uV
-#define PID_POWER_LIMIT    20  // Sets the max pwm power limit
+#define OP_AMP_GAIN_STAGE 594 // Effective gain matches the measured C115 slope with the S60 uV curve.
+// Preserve the legacy 200 uV settings default while calibrating it to the measured cold ADC count.
+#define CALIBRATION_OFFSET 200
+#define TIP_ADC_FACTORY_BIAS_UV (CALIBRATION_OFFSET - (((S20_COLD_TIP_ADC * ADC_VDD_MV * 10) / 4096) * 100 / OP_AMP_GAIN_STAGE))
 #define POWER_LIMIT        0   // 0 watts default limit
 #define MAX_POWER_LIMIT    20
 #define POWER_LIMIT_STEPS  5
-#define OP_AMP_GAIN_STAGE  536
 #define TEMP_uV_LOOKUP_S60
 #define USB_PD_VMAX              9 // Maximum voltage for PD to negotiate
+#define S20_PD_CACHE_TIMEOUT_MS 250
 #define THERMAL_RUNAWAY_TIME_SEC 20
-#define THERMAL_RUNAWAY_TEMP_C   3
 #define USB_PD_TIMEOUT           1 // Default Timeout for USB-PD Protocol negotiation in x100ms
 
 #define HARDWARE_MAX_WATTAGE_X10 200
-
-#define TIP_THERMAL_MASS    10  // X10 watts to raise 1 deg C in 1 second
-#define TIP_THERMAL_INERTIA 128 // We use a large inertia value to smooth out the drive to the tip since its stupidly sensitive
+#define ENFORCE_HARDWARE_MAX_WATTAGE
+#define CUSTOM_MAX_TEMP_C
+#define PID_MAX_SETPOINT_C MAX_TEMP_C
+#define THERMAL_RUNAWAY_TEMP_C 3
+#define TIP_CONTROL_PID
+#define TIP_PID_KP ((S20_HEATER_KP_MW_PER_C + 50) / 100) // Tenths of watts per degree C.
+#define TIP_PID_KI S20_HEATER_KI_MW_PER_C_SECOND // PID integral accumulates in mW.
+#define TIP_PID_KD 0
+#define TIP_PID_INTEGRAL_LIMIT_SCALE 100
+#define TIP_PID_RESET_WHEN_OFF
+#define TIP_PID_ANTI_WINDUP
+#define NO_KEEP_AWAKE_PULSE
 
 #define TIP_RESISTANCE 30 // Measured 2.99 ohms on the S20 C115 heater.
 
@@ -161,7 +188,7 @@
 #define DEBUG_POWER_MENU_BUTTON_B 1
 #define HAS_POWER_DEBUG_MENU
 #define TEMP_NTC
-#define I2C_SOFT_BUS_2 // OLED confirmed; HUSB238 bus pending hardware verification
+#define I2C_SOFT_BUS_2 // OLED and HUB238 share the software I2C bus
 #define OLED_I2CBB2
 #define FILTER_DISPLAYED_TIP_TEMP 4 // Filtering for GUI display
 
@@ -430,7 +457,24 @@
 #define MODEL_HAS_DCDC
 #endif /* Si012ProMax */
 
-#if defined(MODEL_S60P) || defined(MODEL_S20)
+#if defined(MODEL_S20)
+#define S20_FLASH_BASE              0x08000000U
+#define S20_FLASH_PAGE_BYTES        1024U
+#define S20_FLASH_CAPACITY_KIB      128U
+#define S20_STOCK_SETTINGS_PAGE     (S20_FLASH_BASE + 63U * S20_FLASH_PAGE_BYTES)
+#define FLASH_LOGOADDR              (S20_FLASH_BASE + 126U * S20_FLASH_PAGE_BYTES)
+#define SETTINGS_START_PAGE         (S20_FLASH_BASE + 127U * S20_FLASH_PAGE_BYTES)
+
+#if VECT_TAB_OFFSET != 0x4800U || VECT_TAB_OFFSET >= S20_APP_FLASH_END_KIB * S20_FLASH_PAGE_BYTES
+#error "S20 app must start after the 18 KiB stock bootloader and inside its flash slot"
+#endif
+#if S20_FLASH_BASE + S20_APP_FLASH_END_KIB * S20_FLASH_PAGE_BYTES > S20_STOCK_SETTINGS_PAGE || \
+    S20_STOCK_SETTINGS_PAGE + S20_FLASH_PAGE_BYTES > FLASH_LOGOADDR || \
+    FLASH_LOGOADDR + S20_FLASH_PAGE_BYTES > SETTINGS_START_PAGE || \
+    SETTINGS_START_PAGE + S20_FLASH_PAGE_BYTES > S20_FLASH_BASE + S20_FLASH_CAPACITY_KIB * S20_FLASH_PAGE_BYTES
+#error "S20 flash regions overlap or exceed the nominal flash capacity"
+#endif
+#elif defined(MODEL_S60P)
 #define FLASH_LOGOADDR      (0x08000000 + (126 * 1024))
 #define SETTINGS_START_PAGE (0x08000000 + (127 * 1024))
 #elif defined(MODEL_S99) || defined(MODEL_Si012ProMax)

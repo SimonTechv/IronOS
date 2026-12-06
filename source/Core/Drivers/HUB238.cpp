@@ -2,23 +2,21 @@
 #include "I2CBB2.hpp"
 #include "Utils.hpp"
 #include "configuration.h"
+#include "main.hpp"
 
 #if POW_PD_EXT == 1
-bool hub238_probe() { return I2CBB2::probe(HUB238_ADDR); }
+// Published by the power thread; all other tasks only read the cache.
+static volatile uint16_t status = UINT16_MAX;
+#ifdef MODEL_S20
+static volatile TickType_t contractUpdated;
+#endif
+static constexpr uint8_t pdoVoltages[] = {5, 9, 12, 15, 18, 20};
+static volatile uint16_t pdoCurrents[sizeof(pdoVoltages)];
+static volatile uint8_t haveSelected = UINT8_MAX;
 
-extern int32_t powerSupplyWattageLimit;
+bool hub238_probe() { return status != UINT16_MAX; }
+uint16_t hub238_debug_state() { return status; }
 
-uint16_t hub238_debug_state() {
-  uint8_t status0 = 0;
-  uint8_t status1 = 0;
-  if (!I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS0, &status0, 1)) {
-    return 0xFFFF;
-  }
-  if (!I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS1, &status1, 1)) {
-    return 0xFFFF;
-  }
-  return status1 | (((uint16_t)status0) << 8);
-}
 uint16_t pdo_slot_to_currentx100(uint8_t temp) {
   temp = temp & 0b1111;
   switch (temp) {
@@ -54,97 +52,77 @@ uint16_t pdo_slot_to_currentx100(uint8_t temp) {
     return 450;
   case 0b1111:
     return 500;
-  }
-}
-uint16_t hub238_getVoltagePDOCurrent(uint8_t voltage) {
-  uint8_t reg = HUB238_REG_SRC_PDO_5V;
-  switch (voltage) {
-  case 5:
-    reg = HUB238_REG_SRC_PDO_5V;
-    break;
-  case 9:
-    reg = HUB238_REG_SRC_PDO_9V;
-    break;
-  case 12:
-    reg = HUB238_REG_SRC_PDO_12V;
-    break;
-  case 15:
-    reg = HUB238_REG_SRC_PDO_15V;
-    break;
-  case 18:
-    reg = HUB238_REG_SRC_PDO_18V;
-    break;
-  case 20:
-    reg = HUB238_REG_SRC_PDO_20V;
-    break;
   default:
     return 0;
   }
-  uint8_t temp = 0;
-  if (I2CBB2::Mem_Read(HUB238_ADDR, reg, &temp, 1) == true) {
-    if (temp & HUB238_PDO_DETECTED) {
-      return pdo_slot_to_currentx100(temp);
+}
+uint16_t hub238_getVoltagePDOCurrent(uint8_t voltage) {
+  for (unsigned i = 0; i < sizeof(pdoVoltages); ++i) {
+    if (pdoVoltages[i] == voltage) {
+      return pdoCurrents[i];
     }
   }
   return 0;
 }
-uint8_t findBestPDO() {
-#ifdef MODEL_S20
-  const uint16_t power5V = 5 * hub238_getVoltagePDOCurrent(5);
-  const uint16_t power9V = 9 * hub238_getVoltagePDOCurrent(9);
-  return power9V > power5V ? 0b0010 : 0b0001;
-#else
-  uint8_t  temp              = 0;
-  uint16_t ilim              = 0;
-  uint16_t minimumx10current = 0;
-#if USB_PD_VMAX >= 20
-  ilim              = hub238_getVoltagePDOCurrent(20);
-  minimumx10current = Utils::RequiredCurrentForTipAtVoltage(200);
-  if (ilim != 0 && ilim / 10 >= minimumx10current) {
-    powerSupplyWattageLimit = ((20 * ilim) / 100) - 2; // We take off 2W for safety of overhead
-    return 0b1010;
-  }
-#endif
-#if USB_PD_VMAX >= 18
-  ilim              = hub238_getVoltagePDOCurrent(18);
-  minimumx10current = Utils::RequiredCurrentForTipAtVoltage(180);
-  if (ilim != 0 && ilim / 10 >= minimumx10current) {
-    powerSupplyWattageLimit = ((18 * ilim) / 100) - 2; // We take off 2W for safety of overhead
-    return 0b1001;
-  }
-#endif
-#if USB_PD_VMAX >= 15
-  ilim              = hub238_getVoltagePDOCurrent(15);
-  minimumx10current = Utils::RequiredCurrentForTipAtVoltage(150);
-  if (ilim != 0 && ilim / 10 >= minimumx10current) {
-    powerSupplyWattageLimit = ((15 * ilim) / 100) - 2; // We take off 2W for safety of overhead
-    return 0b1000;
-  }
-#endif
-#if USB_PD_VMAX >= 12
-  ilim              = hub238_getVoltagePDOCurrent(12);
-  minimumx10current = Utils::RequiredCurrentForTipAtVoltage(120);
-  if (ilim != 0 && (ilim / 10) >= minimumx10current) {
-    powerSupplyWattageLimit = ((12 * ilim) / 100) - 2; // We take off 2W for safety of overhead
-    return 0b0011;
-  }
-#endif
-#if USB_PD_VMAX >= 9
-  ilim              = hub238_getVoltagePDOCurrent(9);
-  minimumx10current = Utils::RequiredCurrentForTipAtVoltage(90);
-  if (ilim != 0 && ilim / 10 >= minimumx10current) {
-    powerSupplyWattageLimit = ((9 * ilim) / 100) - 2; // We take off 2W for safety of overhead
-    return 0b0010;
-  }
-#endif
 
-  powerSupplyWattageLimit = 10;
-  return 0b0001; // 5V PDO
-#endif
+static void refreshPDOs() {
+  for (unsigned i = 0; i < sizeof(pdoVoltages); ++i) {
+    uint8_t value = 0;
+    pdoCurrents[i] = I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_SRC_PDO_5V + i, &value, 1) &&
+                     (value & HUB238_PDO_DETECTED) ? pdo_slot_to_currentx100(value) : 0;
+  }
 }
-volatile uint8_t haveSelected = 0xFF;
+
+static void refreshContract() {
+  uint8_t status0 = 0;
+  uint8_t status1 = 0;
+  const bool valid = I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS0, &status0, 1) &&
+                     I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS1, &status1, 1);
+  taskENTER_CRITICAL();
+  status = valid ? (static_cast<uint16_t>(status0) << 8) | status1 : UINT16_MAX;
+#ifdef MODEL_S20
+  contractUpdated = xTaskGetTickCount();
+  const uint16_t voltage = hub238_source_voltage();
+  powerSupplyWattageLimit = voltage <= USB_PD_VMAX ? voltage * hub238_source_currentX100() / 10 : 0;
+#endif
+  taskEXIT_CRITICAL();
+}
+
+static uint8_t findBestPDO(uint8_t &selectedVoltage, uint16_t &currentX100) {
+  static constexpr uint8_t pdoCodes[] = {0b0001, 0b0010, 0b0011, 0b1000, 0b1001, 0b1010};
+  for (unsigned i = sizeof(pdoVoltages) - 1; i > 0; --i) {
+    const uint8_t voltage = pdoVoltages[i];
+    if (voltage <= USB_PD_VMAX) {
+      const uint16_t current = pdoCurrents[i];
+      if (current && current / 10 >= Utils::RequiredCurrentForTipAtVoltage(voltage * 10)) {
+        selectedVoltage = voltage;
+        currentX100 = current;
+        return pdoCodes[i];
+      }
+    }
+  }
+  selectedVoltage = 5;
+  currentX100 = pdoCurrents[0];
+  return pdoCodes[0];
+}
 
 void hub238_check_negotiation() {
+  const bool wasPresent = hub238_probe();
+  refreshContract();
+  static TickType_t lastPDORefresh;
+  const TickType_t now = xTaskGetTickCount();
+  if (hub238_probe() && (!wasPresent || now - lastPDORefresh >= TICKS_SECOND)) {
+    refreshPDOs();
+    lastPDORefresh = now;
+  }
+  if (!hub238_probe()) {
+    haveSelected = UINT8_MAX;
+    if (wasPresent) {
+      for (auto &current : pdoCurrents) {
+        current = 0;
+      }
+    }
+  }
   // Dont do anything for first 2 seconds as its internal state machine corrupts if we ask it to change too fast
 
   if (xTaskGetTickCount() < 2000) {
@@ -160,7 +138,13 @@ void hub238_check_negotiation() {
   uint8_t currentPDO = 0;
   vTaskDelay(5);
 
-  uint8_t bestPDO = findBestPDO();
+  uint8_t selectedVoltage = 0;
+  uint16_t currentX100 = 0;
+  const uint8_t bestPDO = findBestPDO(selectedVoltage, currentX100);
+#ifndef MODEL_S20
+  // The default 5 V budget is 10 W. At higher voltages reserve 2 W overhead.
+  powerSupplyWattageLimit = selectedVoltage == 5 ? 100 : (selectedVoltage * currentX100 / 100 - 2) * 10;
+#endif
 
   if (I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_SRC_PDO, &currentPDO, 1) == true) {
     currentPDO >>= 4; // grab upper bits
@@ -175,7 +159,7 @@ void hub238_check_negotiation() {
       if (I2CBB2::Mem_Write(HUB238_ADDR, HUB238_REG_GO_COMMAND, &currentPDO, 1) == true) {
         haveSelected = bestPDO;
         vTaskDelay(50);
-
+        refreshContract();
         return;
       }
     }
@@ -184,56 +168,28 @@ void hub238_check_negotiation() {
 bool hub238_has_run_selection() { return haveSelected != 0xFF; }
 
 bool hub238_has_negotiated() {
-  uint8_t temp = 0;
-  if (I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS1, &temp, 1) == true) {
-    temp >>= 3;
-    return (temp & 0b111) == 0b001; // success
-  }
-  return false;
+  return ((status >> 3) & 0b111) == 0b001;
 }
 
-#ifdef MODEL_S20
-bool hub238_readS20Power(uint8_t &voltage, uint16_t &currentX100) {
-  uint8_t status = 0;
-  if (!I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS0, &status, 1)) {
-    return false;
-  }
-  const uint8_t code = status >> 4;
-  voltage = code == 0 ? 0 : code == 1 ? 5 : code == 2 ? 9 : UINT8_MAX;
-  currentX100 = pdo_slot_to_currentx100(status);
-  return true;
-}
-#endif
-
-// Return selected source voltage in V
 uint16_t hub238_source_voltage() {
-  uint8_t temp = 0;
-  if (I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS0, &temp, 1) == true) {
-    temp >>= 4;
-    switch (temp) {
-    case 0b0001:
-      return 5;
-    case 0b0010:
-      return 9;
-    case 0b0011:
-      return 12;
-    case 0b0100:
-      return 15;
-    case 0b0101:
-      return 18;
-    case 0b0110:
-      return 20;
-    }
+#ifdef MODEL_S20
+  if (xTaskGetTickCount() - contractUpdated >= S20_PD_CACHE_TIMEOUT_MS * TICKS_SECOND / 1000) {
+    return 0; // PID will only allow the measured 5 V fallback without a fresh contract.
   }
-  return 0;
+#endif
+  const uint16_t snapshot = status;
+  if (snapshot == UINT16_MAX) {
+    return 0;
+  }
+  const uint8_t code = snapshot >> 12;
+  if (code == 0) {
+    return 0;
+  }
+  return code <= sizeof(pdoVoltages) ? pdoVoltages[code - 1] : UINT16_MAX;
 }
-// Return selected source current in Amps * 100
-uint8_t hub238_source_currentX100() {
-  uint8_t temp = 0;
-  if (I2CBB2::Mem_Read(HUB238_ADDR, HUB238_REG_PD_STATUS0, &temp, 1) == true) {
-    temp &= 0b1111;
-    return pdo_slot_to_currentx100(temp);
-  }
-  return 10; // Failsafe to 0.1 amp
+
+uint16_t hub238_source_currentX100() {
+  const uint16_t snapshot = status;
+  return snapshot == UINT16_MAX ? 10 : pdo_slot_to_currentx100(snapshot >> 8);
 }
 #endif

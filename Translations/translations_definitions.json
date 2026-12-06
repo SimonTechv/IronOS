@@ -38,6 +38,36 @@
       "description": "Warning text shown when the software has disabled the heater as a safety precaution as the temperature reading didn't react as expected."
     },
     {
+      "id": "WarningS20TipSensor",
+      "include": ["MODEL_S20"],
+      "default": "Tip sensor"
+    },
+    {
+      "id": "WarningS20HandleSensor",
+      "include": ["MODEL_S20"],
+      "default": "Handle sensor"
+    },
+    {
+      "id": "WarningS20InputOvervoltage",
+      "include": ["MODEL_S20"],
+      "default": "Input voltage"
+    },
+    {
+      "id": "WarningS20TipOvertemperature",
+      "include": ["MODEL_S20"],
+      "default": "Tip too hot"
+    },
+    {
+      "id": "WarningS20HeaterTimer",
+      "include": ["MODEL_S20"],
+      "default": "Heater timer"
+    },
+    {
+      "id": "WarningS20CommandTimeout",
+      "include": ["MODEL_S20"],
+      "default": "Heater timeout"
+    },
+    {
       "id": "WarningTipShorted",
       "description": "Warning text shown when the software has detected that the users tip is likely shorted."
     },
@@ -426,6 +456,7 @@
     },
     {
       "id": "MotionSensitivity",
+      "exclude": ["NO_ACCEL"],
       "maxLen": 6,
       "maxLen2": 13,
       "description": "Scale of how sensitive the device is to movement. Higher numbers == more sensitive. 0 == motion detection turned off."
@@ -527,6 +558,7 @@
     },
     {
       "id": "LOGOTime",
+      "exclude": ["NO_BOOT_LOGO"],
       "maxLen": 7,
       "maxLen2": 15,
       "description": "Sets the duration for the boot logo (s=seconds)."
@@ -570,18 +602,21 @@
     },
     {
       "id": "PowerPulsePower",
+      "exclude": ["NO_KEEP_AWAKE_PULSE"],
       "maxLen": 6,
       "maxLen2": 15,
       "description": "Enables and sets the wattage of the power pulse. Power pulse causes the device to briefly turn on the heater to draw power to avoid power banks going to sleep."
     },
     {
       "id": "PowerPulseWait",
+      "exclude": ["NO_KEEP_AWAKE_PULSE"],
       "maxLen": 6,
       "maxLen2": 13,
       "description": "Adjusts the time interval between power pulses. Longer gaps reduce undesired heating of the tip, but needs to be fast enough to keep your power bank awake."
     },
     {
       "id": "PowerPulseDuration",
+      "exclude": ["NO_KEEP_AWAKE_PULSE"],
       "maxLen": 6,
       "maxLen2": 13,
       "description": "How long should the power pulse go for. Some power banks require seeing the power draw be sustained for a certain duration to keep awake. Should be kept as short as possible to avoid wasting power / undesired heating of the tip."

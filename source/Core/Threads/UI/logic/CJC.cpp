@@ -15,7 +15,17 @@ OperatingMode performCJCC(const ButtonState buttons, guiContext *cxt) {
     // Take 16 samples, only sample
     if (cxt->scratch_state.state1 < 16) {
       if ((xTaskGetTickCount() - cxt->scratch_state.state4) > TICKS_100MS) {
+#ifdef TIP_ADC_PID_OWNED
+        const uint16_t raw = getTipRawTemp(0);
+        if (raw == UINT16_MAX) {
+          cxt->scratch_state.state1 = 0;
+          cxt->scratch_state.state3 = 0;
+          return OperatingMode::CJCCalibration;
+        }
+        cxt->scratch_state.state3 += raw;
+#else
         cxt->scratch_state.state3 += getTipRawTemp(1);
+#endif
         cxt->scratch_state.state1++;
         cxt->scratch_state.state4 = xTaskGetTickCount();
       }

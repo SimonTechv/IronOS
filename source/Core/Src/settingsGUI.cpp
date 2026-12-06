@@ -68,7 +68,7 @@ static void displayDisplayRotation(void);
 static void setBoostTemp(void);
 static void displayBoostTemp(void);
 
-#ifdef PROFILE_SUPPORT
+#if defined(PROFILE_SUPPORT) && !defined(NO_PROFILE_MODE)
 static void setProfilePreheatTemp();
 static void setProfilePhase1Temp();
 static void setProfilePhase2Temp();
@@ -251,8 +251,10 @@ const menuitem rootSettingsMenu[] {
 #endif
   /* Soldering */
   {0, nullptr, displaySolderingMenu, nullptr, SettingsOptions::SettingsOptionsLength, SettingsItemIndex::NUM_ITEMS, 0},
+#if !defined(NO_ACCEL) || !defined(NO_SLEEP_MODE) || defined(HALL_SENSOR)
   /* Sleep Options Menu */
   {0, nullptr, displayPowerSavingMenu, nullptr, SettingsOptions::SettingsOptionsLength, SettingsItemIndex::NUM_ITEMS, 0},
+#endif
   /* UI Menu */
   {0, nullptr, displayUIMenu, nullptr, SettingsOptions::SettingsOptionsLength, SettingsItemIndex::NUM_ITEMS, 0},
   /* Advanced Menu */
@@ -332,7 +334,7 @@ const menuitem solderingMenu[] = {
   /* Tip Type */
   {SETTINGS_DESC(SettingsItemIndex::SolderingTipType), nullptr, displaySolderingTipType, showSolderingTipType, SettingsOptions::SolderingTipType, SettingsItemIndex::SolderingTipType, 5},
 #endif /* TIP_TYPE_SUPPORT */
-#ifdef PROFILE_SUPPORT
+#if defined(PROFILE_SUPPORT) && !defined(NO_PROFILE_MODE)
   /* Profile Phases */
   {SETTINGS_DESC(SettingsItemIndex::ProfilePhases), nullptr, displayProfilePhases, nullptr, SettingsOptions::ProfilePhases, SettingsItemIndex::ProfilePhases, 7},
   /* Profile Preheat Temp */
@@ -375,16 +377,20 @@ const menuitem PowerSavingMenu[] = {
    *  -Shutdown Time
    *  Hall Sensor Sensitivity
    */
+#ifndef NO_ACCEL
   /* Motion Sensitivity */
   {SETTINGS_DESC(SettingsItemIndex::MotionSensitivity), nullptr, displaySensitivity, nullptr, SettingsOptions::Sensitivity, SettingsItemIndex::MotionSensitivity, 7},
+#endif
 #ifndef NO_SLEEP_MODE
   /* Sleep Temp */
   {SETTINGS_DESC(SettingsItemIndex::SleepTemperature), setSleepTemp, displaySleepTemp, showSleepOptions, SettingsOptions::SleepTemp, SettingsItemIndex::SleepTemperature, 5},
   /* Sleep Time */
   {SETTINGS_DESC(SettingsItemIndex::SleepTimeout), nullptr, displaySleepTime, showSleepOptions, SettingsOptions::SleepTime, SettingsItemIndex::SleepTimeout, 5},
 #endif /* *not* NO_SLEEP_MODE */
+#if !defined(NO_ACCEL) || defined(HALL_SENSOR)
   /* Shutdown Time */
   {SETTINGS_DESC(SettingsItemIndex::ShutdownTimeout), nullptr, displayShutdownTime, showSleepOptions, SettingsOptions::ShutdownTime, SettingsItemIndex::ShutdownTimeout, 5},
+#endif
 #ifdef HALL_SENSOR
   /* Hall Effect Sensitivity */
   {SETTINGS_DESC(SettingsItemIndex::HallEffSensitivity), nullptr, displayHallEffect, showHallEffect, SettingsOptions::HallEffectSensitivity, SettingsItemIndex::HallEffSensitivity, 7},
@@ -441,8 +447,10 @@ const menuitem UIMenu[] = {
   {SETTINGS_DESC(SettingsItemIndex::Brightness), nullptr, displayBrightnessLevel, nullptr, SettingsOptions::OLEDBrightness, SettingsItemIndex::Brightness, 7},
   /* Invert screen colour */
   {SETTINGS_DESC(SettingsItemIndex::ColourInversion), nullptr, displayInvertColor, nullptr, SettingsOptions::OLEDInversion, SettingsItemIndex::ColourInversion, 7},
+#ifndef NO_BOOT_LOGO
   /* Set logo duration */
   {SETTINGS_DESC(SettingsItemIndex::LOGOTime), nullptr, displayLogoTime, nullptr, SettingsOptions::LOGOTime, SettingsItemIndex::LOGOTime, 6},
+#endif
   /* Advanced idle screen */
   {SETTINGS_DESC(SettingsItemIndex::AdvancedIdle), nullptr, displayAdvancedIDLEScreens, nullptr, SettingsOptions::DetailedIDLE, SettingsItemIndex::AdvancedIdle, 7},
   /* Advanced soldering screen */
@@ -473,12 +481,14 @@ const menuitem advancedMenu[] = {
   {SETTINGS_DESC(SettingsItemIndex::CalibrateCJC), setCalibrate, displayCalibrate, nullptr, SettingsOptions::CalibrateCJC, SettingsItemIndex::CalibrateCJC, 7},
   /* Voltage input cal */
   {SETTINGS_DESC(SettingsItemIndex::VoltageCalibration), setCalibrateVIN, noOpDisplay, nullptr, SettingsOptions::SettingsOptionsLength, SettingsItemIndex::VoltageCalibration, 5},
+#ifndef NO_KEEP_AWAKE_PULSE
   /* Power Pulse adjustment */
   {SETTINGS_DESC(SettingsItemIndex::PowerPulsePower), nullptr, displayPowerPulse, nullptr, SettingsOptions::KeepAwakePulse, SettingsItemIndex::PowerPulsePower, 5},
   /* Power Pulse Wait adjustment */
   {SETTINGS_DESC(SettingsItemIndex::PowerPulseWait), nullptr, displayPowerPulseWait, showPowerPulseOptions, SettingsOptions::KeepAwakePulseWait, SettingsItemIndex::PowerPulseWait, 7},
   /* Power Pulse Duration adjustment */
   {SETTINGS_DESC(SettingsItemIndex::PowerPulseDuration), nullptr, displayPowerPulseDuration, showPowerPulseOptions, SettingsOptions::KeepAwakePulseDuration, SettingsItemIndex::PowerPulseDuration, 7},
+#endif
   /* Resets settings */
   {SETTINGS_DESC(SettingsItemIndex::SettingsReset), setResetSettings, noOpDisplay, nullptr, SettingsOptions::SettingsOptionsLength, SettingsItemIndex::SettingsReset, 7},
   /* vvvv end of menu marker. DO NOT REMOVE vvvv */
@@ -492,7 +502,11 @@ const menuitem *subSettingsMenus[]{
 #if defined(POW_DC) || defined(POW_QC) || defined(POW_PD) || POW_PD_EXT == 2
     powerMenu,
 #endif
-    solderingMenu, PowerSavingMenu, UIMenu, advancedMenu,
+    solderingMenu,
+#if !defined(NO_ACCEL) || !defined(NO_SLEEP_MODE) || defined(HALL_SENSOR)
+    PowerSavingMenu,
+#endif
+    UIMenu, advancedMenu,
 };
 /* ^^^ !!!ENABLE CLANG-FORMAT back!!! ^^^ */
 
@@ -684,7 +698,7 @@ static void displayLockingMode(void) {
   }
 }
 
-#ifdef PROFILE_SUPPORT
+#if defined(PROFILE_SUPPORT) && !defined(NO_PROFILE_MODE)
 
 static void displayProfilePhases(void) { OLED::printNumber(getSettingValue(SettingsOptions::ProfilePhases), 1, VALUE_FONT); }
 
@@ -883,7 +897,7 @@ static void setTempF(void) {
 #ifndef NO_SLEEP_MODE
   setTempF(SettingsOptions::SleepTemp);
 #endif /* *not* NO_SLEEP_MODE */
-#ifdef PROFILE_SUPPORT
+#if defined(PROFILE_SUPPORT) && !defined(NO_PROFILE_MODE)
   setTempF(SettingsOptions::ProfilePreheatTemp);
   setTempF(SettingsOptions::ProfilePhase1Temp);
   setTempF(SettingsOptions::ProfilePhase2Temp);

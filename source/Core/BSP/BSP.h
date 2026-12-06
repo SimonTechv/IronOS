@@ -63,7 +63,8 @@ uint16_t getInactiveTipRawTemp(void);
 void detectManufacturerOLEDRemap(uint8_t *segmentRemap, uint8_t *offset);
 #endif
 // Returns the Handle temp in C, X10
-int16_t getHandleTemperature(uint8_t sample);
+#define INVALID_HANDLE_TEMPERATURE INT16_MIN
+int16_t getHandleTemperature(uint8_t sample); // Tenths of a degree C, or INVALID_HANDLE_TEMPERATURE.
 // Returns the Tip temperature ADC reading in raw units
 uint16_t getTipRawTemp(uint8_t refresh);
 // Returns the main DC input voltage, using the adjustable divisor + sample flag

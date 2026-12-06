@@ -11,9 +11,6 @@
 #include "Types.h"
 #include "Utils.hpp"
 #include "configuration.h"
-#ifdef MODEL_S20
-#include "Setup.h"
-#endif
 #include "main.hpp"
 #include "power.hpp"
 /*
@@ -45,6 +42,9 @@ uint32_t          TipThermoModel::convertTipRawADCTouV(uint16_t rawADC, bool ski
   uint32_t valueuV = rawInputmVX10 * 100; // shift into uV
   // Now to divide this down by the gain
   valueuV /= OP_AMP_GAIN_STAGE;
+#ifdef TIP_ADC_FACTORY_BIAS_UV
+  valueuV += TIP_ADC_FACTORY_BIAS_UV;
+#endif
 
   const uint16_t calibrationOffset = getSettingValue(calibrationOffsetSetting());
   if (calibrationOffset && skipCalOffset == false) {
@@ -86,24 +86,22 @@ TemperatureType_t TipThermoModel::convertFtoC(TemperatureType_t degF) {
   return ((degF - 32) * 5) / 9;
 }
 TemperatureType_t TipThermoModel::getTipInC(bool sampleNow) {
-#ifdef MODEL_S20
-  (void)sampleNow;
-  return getS20TipTemperatureC();
-#else
-  TemperatureType_t currentTipTempInC = TipThermoModel::convertTipRawADCToDegC(getTipRawTemp(sampleNow));
-  currentTipTempInC += getHandleTemperature(sampleNow) / 10; // Add handle offset
+  const uint16_t rawTip = getTipRawTemp(sampleNow);
+  const int16_t handle = getHandleTemperature(sampleNow);
+  if (handle == INVALID_HANDLE_TEMPERATURE || rawTip == UINT16_MAX) {
+    return InvalidTemperature;
+  }
+  TemperatureType_t currentTipTempInC = convertTipRawADCToDegC(rawTip) + handle / 10;
 
   if (currentTipTempInC < 0) {
     return 0;
   }
   return currentTipTempInC;
-#endif
 }
 
 TemperatureType_t TipThermoModel::getTipInF(bool sampleNow) {
   TemperatureType_t currentTipTempInF = getTipInC(sampleNow);
-  currentTipTempInF                   = convertCtoF(currentTipTempInF);
-  return currentTipTempInF;
+  return currentTipTempInF == InvalidTemperature ? InvalidTemperature : convertCtoF(currentTipTempInF);
 }
 
 TemperatureType_t TipThermoModel::getTipMaxInC() {

@@ -152,8 +152,10 @@ CPUFLAGS=-mcpu=cortex-m3  \
 ifeq ($(model), S20)
 bootldr_size=0x4800
 DEVICE_DFU_ADDRESS=0x08004800
-# Allow 36 KiB for the application after the 18 KiB stock bootloader.
+# Keep the 36 KiB app slot [18, 54) below stock settings [63, 64).
+# IronOS reserves pages [126, 127) and [127, 128) on the nominal 128 KiB CB part.
 flash_size=54k
+DEV_GLOBAL_DEFS += -D S20_APP_FLASH_END_KIB=$(patsubst %k,%,$(flash_size))
 else ifeq ($(model), S60P)
 bootldr_size=0x5000
 DEVICE_DFU_ADDRESS=0x08005000

@@ -150,9 +150,9 @@ OperatingMode gui_solderingProfileMode(const ButtonState buttons, guiContext *cx
 
   // Update the setpoints for the temperature
   if (getSettingValue(SettingsOptions::TemperatureInF)) {
-    currentTempTargetDegC = TipThermoModel::convertFtoC(profileCurrentTargetTemp);
+    setHeaterTarget(TipThermoModel::convertFtoC(profileCurrentTargetTemp));
   } else {
-    currentTempTargetDegC = profileCurrentTargetTemp;
+    setHeaterTarget(profileCurrentTargetTemp);
   }
 
   if (checkExitSoldering() || (cxt->scratch_state.state4 != 0 && xTaskGetTickCount() >= cxt->scratch_state.state4)) {
@@ -160,7 +160,7 @@ OperatingMode gui_solderingProfileMode(const ButtonState buttons, guiContext *cx
     return OperatingMode::HomeScreen;
   }
   if (heaterThermalRunawayCounter > 8) {
-    currentTempTargetDegC       = 0; // heater control off
+    setHeaterTarget(0); // heater control off
     heaterThermalRunawayCounter = 0;
     return OperatingMode::ThermalRunaway;
   }

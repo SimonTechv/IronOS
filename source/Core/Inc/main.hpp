@@ -5,6 +5,7 @@
 #include "Types.h"
 #include <stdint.h>
 extern volatile TemperatureType_t currentTempTargetDegC;
+void setHeaterTarget(TemperatureType_t targetDegC);
 extern bool                       settingsWereReset;
 extern bool                       usb_pd_available;
 #ifdef __cplusplus
@@ -19,7 +20,7 @@ void                startPIDTask(void const *argument);
 void                startMOVTask(void const *argument);
 void                startPOWTask(void const *argument);
 extern TaskHandle_t pidTaskNotification;
-extern int32_t      powerSupplyWattageLimit;
+extern volatile int32_t powerSupplyWattageLimit; // Tenths of a watt, zero when there is no negotiated cap.
 extern uint8_t      accelInit;
 extern TickType_t   lastMovementTime;
 #ifdef __cplusplus

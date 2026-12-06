@@ -51,7 +51,7 @@ settings:
     name: AnimationSpeed
   - default: AUTO_START_MODE
     increment: 1
-    max: 3
+    max: autoStartModeMax
     min: 0
     name: AutoStartMode
   - default: SHUTDOWN_TIME

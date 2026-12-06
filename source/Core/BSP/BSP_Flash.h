@@ -4,6 +4,8 @@
  *  Created on: 29 May 2020
  *      Author: Ralim
  */
+#include "configuration.h"
+#include <stdbool.h>
 #include "stdint.h"
 #ifndef BSP_BSP_FLASH_H_
 #define BSP_BSP_FLASH_H_
@@ -16,7 +18,11 @@ extern "C" {
  * Should allow reading and writing to the flash
  */
 
-// Erase the flash, then save the buffer. Returns 1 if worked
+#ifdef SETTINGS_FLASH_CAPACITY_CHECK
+bool flash_settings_page_available(void);
+#endif
+
+// Erase the settings page, then write the buffer.
 void flash_save_buffer(const uint8_t *buffer, const uint16_t length);
 
 void flash_read_buffer(uint8_t *buffer, const uint16_t length);

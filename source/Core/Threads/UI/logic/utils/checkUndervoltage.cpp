@@ -15,7 +15,7 @@ bool checkForUnderVoltage(void) {
   // the buffer
   if (xTaskGetTickCount() > (TICKS_SECOND * 2)) {
     if ((v < lookupVoltageLevel())) {
-      currentTempTargetDegC = 0;
+      setHeaterTarget(0);
       ui_draw_warning_undervoltage();
       return true;
     }
