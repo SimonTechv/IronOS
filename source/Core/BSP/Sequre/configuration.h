@@ -239,6 +239,9 @@
  * for every language except JA_JP / YUE_HK / ZH_CN / ZH_TW, which keep the default 128x32 layout.
  */
 #ifdef MODEL_S60P
+#define BUZZER_FREQ_HZ       2000
+#define BUZZER_STARTUP_CHIRP 1
+#define BUZZER_SETTING       1
 #define VOLTAGE_DIV        460 // Default divider scaler
 #define CALIBRATION_OFFSET 200 // Default adc offset in uV
 #define PID_POWER_LIMIT    70  // Sets the max pwm power limit

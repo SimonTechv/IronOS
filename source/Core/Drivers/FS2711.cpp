@@ -83,6 +83,10 @@ void FS2711::start() {
   memset(&state, 0, sizeof(fs2711_state_t));
   state.req_pdo_num = 0xFF;
 
+#ifdef MODEL_S60P
+  enable_protocol(false);
+  osDelay(100);
+#else
   // S99: bring-up sequence taken from the S99 stock firmware's disassembly - a system reset, then a
   // mode-set / port-reset cycle so the FS2711 re-attaches to the source cleanly before PD is enabled.
   i2c_write(FS2711_REG_SYSTEM_RESET, FS2711_ENABLE);
@@ -92,6 +96,7 @@ void FS2711::start() {
   osDelay(2);
   i2c_write(FS2711_REG_MODE_SET, 0);
   i2c_write(FS2711_REG_PORT_RESET, 1);
+#endif
 
   select_protocol(FS2711_PROTOCOL_PD);
   enable_protocol(true);

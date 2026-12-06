@@ -47,6 +47,8 @@
 #endif
 
 #ifdef MODEL_S60P
+#define BUZZER_Pin       GPIO_PIN_12
+#define BUZZER_GPIO_Port GPIOB
 
 #define KEY_B_Pin             GPIO_PIN_1
 #define KEY_B_GPIO_Port       GPIOB
